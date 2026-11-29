@@ -11,7 +11,6 @@ description = "Rust-based memvid retrieval service for AI Resume"
 axum = { version = "0.8", features = ["macros"] }
 tokio = { version = "1", features = ["full"] }
 tower = "0.5"
-tower-http = { version = "0.7", features = ["trace", "cors"] }
 
 # Memvid SDK
 memvid-core = { version = "2.0.140", features = ["lex"] }
@@ -32,7 +31,6 @@ metrics-exporter-prometheus = "0.18"
 
 # gRPC (for communication with Python service)
 tonic = "0.14.6"
-tonic-health = "0.14.6"
 tonic-prost = "0.14.5"
 prost = "0.14"
 
@@ -40,7 +38,6 @@ prost = "0.14"
 async-trait = "0.1"
 
 # Error handling
-anyhow = "1.0"
 thiserror = "2.0"
 
 # Time utilities
