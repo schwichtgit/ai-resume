@@ -13,7 +13,10 @@ tokio = { version = "1", features = ["full"] }
 tower = "0.5"
 
 # Memvid SDK
-memvid-core = { version = "2.0.140", features = ["lex"] }
+# default-features = false drops memvid-core's `pdf_extract` default (the
+# pdf-extract crate and its font parsers; this service never parses a PDF).
+# `simd` is kept from the old defaults so vector distance keeps its code path.
+memvid-core = { version = "2.0.140", default-features = false, features = ["lex", "simd"] }
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
@@ -63,6 +66,15 @@ tracing-test = "0.2"
 default = []
 # Enable real memvid-core integration (disabled by default for mock testing)
 # real-memvid = ["memvid-core"]
+
+[patch.crates-io]
+# memvid-core 2.0.140 (latest release) pins vulnerable lopdf and zip, and
+# upstream memvid/memvid has merged nothing since 2026-03. Fork branch
+# schwichtgit/memvid deps/advisories = v2.0.140 + memvid/memvid#256 (lopdf
+# 0.42, pdf-extract 0.12) + memvid/memvid#262 (zip 9.2).
+# Remove this patch once a memvid-core release contains both fixes.
+# Dependabot cannot bump a git rev; move it by hand. See docs/SECURITY.md.
+memvid-core = { git = "https://github.com/schwichtgit/memvid", rev = "7f81d489d8d0f3df56ce0d7bd69451341a474c9e" }
 
 [lib]
 name = "ai_resume_memvid"
