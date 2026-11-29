@@ -436,14 +436,24 @@ advisory is accepted in `.trivyignore` (Trivy image gate) and in
 - Not fixable downstream: `memvid-core` 2.0.140 (latest release, 2026-05-27)
   caps lopdf at `^0.39`. The fix needs an upstream release that floors lopdf
   at 0.42.0, tracked in
-  [memvid/memvid#242](https://github.com/memvid/memvid/issues/242) (open).
+  [memvid/memvid#242](https://github.com/memvid/memvid/issues/242) (open);
+  fix PR [memvid/memvid#256](https://github.com/memvid/memvid/pull/256)
+  (lopdf 0.42) is unreviewed.
 - Not reachable at serving time: `memvid-service` opens a pre-built `.mv2`
   read-only and serves search over it. It never parses a PDF on the gRPC
   request path; document parsing happens offline in the `ingest` pipeline.
+- Re-reviewed 2026-11-28: `memvid-core` is still 2.0.140 on crates.io and
+  upstream memvid/memvid is inactive (last merged PR 2026-03-16, last push
+  2026-07-14). Issue #242 and PR #256 have no maintainer response.
+- Next step if upstream stays inactive: if memvid is still inactive at the
+  2026-12-31 review, pin `memvid-core` to the maintained fork
+  ([schwichtgit/memvid](https://github.com/schwichtgit/memvid), branches
+  `fix/zstd-0.14` and `fix/zip-9`) via `[patch.crates-io]`, plus a change
+  raising calamine to >= 0.38.
 
 **Status:** Dismissed (`tolerable_risk`)
-**Reviewed:** 2026-10-25
-**Revisit:** 2026-11-24
+**Reviewed:** 2026-11-28
+**Revisit:** 2026-12-31
 
 ### Accepted Trivy Findings
 
@@ -470,7 +480,9 @@ separately in `memvid-service/.cargo/audit.toml`.
 - Not fixable downstream: `memvid-core` 2.0.140 (latest release) pins zip 7.x
   directly and zip 0.6 through calamine 0.22. The fix needs an upstream
   release, tracked in
-  [memvid/memvid#242](https://github.com/memvid/memvid/issues/242) (open).
+  [memvid/memvid#260](https://github.com/memvid/memvid/issues/260) (open);
+  fix PR [memvid/memvid#262](https://github.com/memvid/memvid/pull/262)
+  (zip 9.2) is unreviewed.
 - Not all five are extract-only. `CVE-2026-115905`, `-115906` and `-115907`
   sit on the archive read/parse path, so "extract() is never called" does
   not cover them.
@@ -479,10 +491,18 @@ separately in `memvid-service/.cargo/audit.toml`.
   the gRPC request path; `memvid-service/src` has zero references to `zip` or
   `calamine`. The crate is linked only because `memvid-core` bundles its
   document parsers; document parsing happens offline in the `ingest` pipeline.
+- Re-reviewed 2026-11-28: `memvid-core` is still 2.0.140 on crates.io and
+  upstream memvid/memvid is inactive (last merged PR 2026-03-16, last push
+  2026-07-14). Issue #260 and PR #262 have no maintainer response.
+- Next step if upstream stays inactive: if memvid is still inactive at the
+  2026-12-31 review, pin `memvid-core` to the maintained fork
+  ([schwichtgit/memvid](https://github.com/schwichtgit/memvid), branches
+  `fix/zstd-0.14` and `fix/zip-9`) via `[patch.crates-io]`, plus a change
+  raising calamine to >= 0.38.
 
 **Status:** Accepted (suppressed in `.trivyignore`)
-**Reviewed:** 2026-10-31
-**Revisit:** 2026-11-30
+**Reviewed:** 2026-11-28
+**Revisit:** 2026-12-31
 
 ### Accepted cargo audit Findings
 
@@ -493,10 +513,14 @@ separately in `memvid-service/.cargo/audit.toml`.
 `calamine` 0.22.1, all transitive via `memvid-core` 2.0.140 in
 `memvid-service`
 
-| RUSTSEC ID          | Crate      | Issue                                                                    | Fixed in |
-| ------------------- | ---------- | ------------------------------------------------------------------------ | -------- |
-| `RUSTSEC-2026-0429` | `zip`      | `ZipArchive::extract` aborts on a symlink entry with large declared size | 9.0.0    |
-| `RUSTSEC-2026-0436` | `calamine` | panic and unbounded allocation in the CFB/OLE2 (`.xls`) parser           | 0.38.0   |
+| RUSTSEC ID          | Crate      | Issue                                                                                    | Path    | Fixed in |
+| ------------------- | ---------- | ---------------------------------------------------------------------------------------- | ------- | -------- |
+| `RUSTSEC-2026-0429` | `zip`      | `ZipArchive::extract` aborts on a symlink entry with large declared size                 | extract | 9.0.0    |
+| `RUSTSEC-2026-0436` | `calamine` | panic and unbounded allocation in the CFB/OLE2 (`.xls`) parser                           | parse   | 0.38.0   |
+| `RUSTSEC-2026-0545` | `zip`      | AES entries returned without checking the authentication code on early or empty data     | read    | 9.0.0    |
+| `RUSTSEC-2026-0546` | `zip`      | `ZipArchive::extract` can write outside the destination through symlink targets          | extract | 9.0.0    |
+| `RUSTSEC-2026-0547` | `zip`      | legacy Shrink/Reduce/Implode decoders preallocate the declared uncompressed size         | read    | 9.0.0    |
+| `RUSTSEC-2026-0548` | `zip`      | `ZipStreamReader` extracts entries under local-header names differing from the directory | extract | 9.0.0    |
 
 `RUSTSEC-2026-0429` is the same issue as `CVE-2026-115909` /
 `GHSA-q7v9-x93c-xqv3`, already accepted for the Trivy image gate under
@@ -504,8 +528,9 @@ separately in `memvid-service/.cargo/audit.toml`.
 
 **Disposition:** Accepted in `memvid-service/.cargo/audit.toml`
 (`cargo audit`, run by `task audit` and the weekly security workflow) on
-2026-11-07. The `unmaintained` warning on `pin-utils` 0.1.0
-(`RUSTSEC-2026-0441`) is informational and not suppressed.
+2026-11-07; `RUSTSEC-2026-0545` to `-0548` added on 2026-11-29. The
+`unmaintained` warning on `pin-utils` 0.1.0 (`RUSTSEC-2026-0441`) is
+informational and not suppressed.
 
 **Rationale:**
 
@@ -516,17 +541,33 @@ separately in `memvid-service/.cargo/audit.toml`.
   for [memvid/memvid#260](https://github.com/memvid/memvid/issues/260)). The
   open calamine bump,
   [memvid/memvid#263](https://github.com/memvid/memvid/pull/263), stops at
-  0.36; a further upstream bump to calamine >= 0.38 is still needed.
-- Not reachable: `memvid-core` and `calamine` open archives with
-  `ZipArchive::new` and read entries in memory; neither calls
-  `ZipArchive::extract`. The calamine CFB/OLE2 parser runs only when
+  0.36; a further upstream bump to calamine >= 0.38 is still needed (parser
+  bumps tracked in
+  [memvid/memvid#242](https://github.com/memvid/memvid/issues/242), lopdf fix
+  PR [memvid/memvid#256](https://github.com/memvid/memvid/pull/256)).
+- Extract-only entries (`-0429`, `-0546`, `-0548`) are not reachable:
+  `memvid-core` and `calamine` open archives with `ZipArchive::new` and read
+  entries in memory; neither calls `ZipArchive::extract` or uses
+  `ZipStreamReader`.
+- Read-path entries (`-0545`, `-0547`) and the calamine parser are reachable
+  only when an archive or spreadsheet is opened, which `memvid-service` never
+  does at serving time. The calamine CFB/OLE2 parser runs only when
   `memvid-core` ingests a legacy `.xls` file. `memvid-service` opens the one
   pre-built `.mv2` it is deployed with, read-only, and parses no documents;
   `memvid-service/src` has zero references to `zip`, `calamine` or `xls`.
+- Re-reviewed 2026-11-28: `memvid-core` is still 2.0.140 on crates.io and
+  upstream memvid/memvid is inactive (last merged PR 2026-03-16, last push
+  2026-07-14). Issues #242 and #260 and PRs #256 and #262 have no
+  maintainer response.
+- Next step if upstream stays inactive: if memvid is still inactive at the
+  2026-12-31 review, pin `memvid-core` to the maintained fork
+  ([schwichtgit/memvid](https://github.com/schwichtgit/memvid), branches
+  `fix/zstd-0.14` and `fix/zip-9`) via `[patch.crates-io]`, plus a change
+  raising calamine to >= 0.38.
 
 **Status:** Accepted (suppressed in `memvid-service/.cargo/audit.toml`)
-**Reviewed:** 2026-11-07
-**Revisit:** 2026-11-30
+**Reviewed:** 2026-11-28
+**Revisit:** 2026-12-31
 
 ## Dependency Security
 
