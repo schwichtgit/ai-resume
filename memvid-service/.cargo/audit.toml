@@ -2,10 +2,11 @@
 #
 # memvid-core is patched (Cargo.toml [patch.crates-io]) to the fork branch
 # schwichtgit/memvid deps/advisories: v2.0.140 + lopdf 0.42 (memvid/memvid#256)
-# + zip 9.2 (memvid/memvid#262). The fork pin resolved the lopdf advisory
-# (RUSTSEC-2026-0187) and every advisory on memvid-core's direct zip
-# dependency (formerly zip 7.4.0, now 9.4.1), including RUSTSEC-2026-0546 and
-# -0547, which only affected 7.4.0.
+# + zip 9.2 (memvid/memvid#262) + ed25519-dalek 3.0 (fork commit c99e22d).
+# The fork pin resolved the lopdf advisory (RUSTSEC-2026-0187), every advisory
+# on memvid-core's direct zip dependency (formerly zip 7.4.0, now 9.4.1),
+# including RUSTSEC-2026-0546 and -0547, which only affected 7.4.0, and
+# RUSTSEC-2026-0620 (curve25519-dalek 4.1.3, now 5.1.0).
 #
 # Suppressions below are what the fork pin does NOT fix: transitive advisories
 # reached through calamine 0.22.1, which memvid-core still caps at ^0.22 and

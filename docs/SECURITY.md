@@ -443,9 +443,14 @@ report the advisory. The suppressions in `.trivyignore` and
 `[patch.crates-io]` to a git rev on
 [schwichtgit/memvid](https://github.com/schwichtgit/memvid), branch
 [`deps/advisories`](https://github.com/schwichtgit/memvid/tree/deps/advisories):
-upstream tag v2.0.140 plus the lopdf 0.42 / pdf-extract 0.12 bump from
-[memvid/memvid#256](https://github.com/memvid/memvid/pull/256) and the zip 9.2
-bump from [memvid/memvid#262](https://github.com/memvid/memvid/pull/262).
+upstream tag v2.0.140 plus three commits:
+
+| Commit                                                                                             | Change                                   | Upstream                                                       |
+| -------------------------------------------------------------------------------------------------- | ---------------------------------------- | -------------------------------------------------------------- |
+| [`4aa2cc6`](https://github.com/schwichtgit/memvid/commit/4aa2cc6b0ee99ee17657b597b5ad42316b5a864a) | lopdf 0.42, pdf-extract 0.12             | [memvid/memvid#256](https://github.com/memvid/memvid/pull/256) |
+| [`7f81d48`](https://github.com/schwichtgit/memvid/commit/7f81d489d8d0f3df56ce0d7bd69451341a474c9e) | zip 9.2 for the OOXML readers            | [memvid/memvid#262](https://github.com/memvid/memvid/pull/262) |
+| [`c99e22d`](https://github.com/schwichtgit/memvid/commit/c99e22d1370bb27fa85064f737344f3596998cd2) | ed25519-dalek 3.0 (curve25519-dalek 5.1) | none (fork only)                                               |
+
 `memvid-core` is also built with `default-features = false` (features `lex`
 and `simd`), which drops the `pdf-extract` crate entirely.
 
@@ -456,6 +461,18 @@ memvid-core's direct zip dependency from 7.4.0 to 9.4.1, resolving
 `RUSTSEC-2026-0187` / `GHSA-6fj4-rcr3-r7rr` (lopdf), `RUSTSEC-2026-0546` and
 `-0547`, and `CVE-2026-115907`, `-115908` and `-115909` (zip 7.4.0).
 
+`memvid-core` 2.0.140 also requires ed25519-dalek `^2.2`, which pulls
+curve25519-dalek 4.1.3: `RUSTSEC-2026-0620` (AVX-512 backend scalar
+multiplication bug, fixed in 5.1.0). ed25519-dalek 3.0 requires
+curve25519-dalek `^5`, so commit `c99e22d` moved the lockfile to
+ed25519-dalek 3.0.0 / curve25519-dalek 5.1.0 and dropped 4.1.3. memvid uses
+Ed25519 only to verify control-plane tickets (`apply_signed_ticket`, a write
+path) and model manifests; `.mv2` files store no signatures (the TOC keeps a
+`verified` flag only) and memvid-service calls neither. The fork commit adds
+tests pinning compatibility: RFC 8032 vectors, signatures generated with
+ed25519-dalek 2.2.0 that must verify and be reproduced byte for byte, and
+strict-verification rejection of non-canonical and small-order inputs.
+
 **Not covered:** `calamine` 0.22.1 is unchanged, so `zip` 0.6.6 and
 `quick-xml` 0.30/0.31 remain in the tree. Those findings stay accepted below.
 A calamine >= 0.38 bump on the fork branch would retire them.
@@ -465,7 +482,8 @@ hand: push the change to the fork branch, update `rev` in `Cargo.toml`, then
 run `cargo update -p memvid-core`.
 
 **Removal:** drop the `[patch.crates-io]` entry once a `memvid-core` release on
-crates.io contains both fixes (floors lopdf >= 0.42 and zip >= 9.0.5), then
+crates.io contains all three fixes (floors lopdf >= 0.42, zip >= 9.0.5 and
+ed25519-dalek >= 3.0), then
 run `cargo update -p memvid-core` and re-check `cargo audit` and Trivy.
 
 ### Accepted Trivy Findings
