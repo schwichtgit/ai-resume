@@ -14,7 +14,7 @@ ARG BUILD_COMMIT=unknown
 # Keep this tag in step with rust-toolchain.toml: when they diverge, rustup
 # downloads the pinned toolchain on every build and the image's bundled one is
 # never used.
-FROM rust:1.100.0-slim-trixie@sha256:6f14b2b4b278ec0d50aa1d69541c304ce0f95e0f6268487aa9924af1c2e9aebe AS builder
+FROM rust:1.100.0-slim-trixie@sha256:3b199fd6db7d709274df56565b8f4003f9e30d7bfcff9d53148c86053b7855e2 AS builder
 
 ARG TARGETARCH
 ARG PROTOC_VERSION=28.3
@@ -93,7 +93,7 @@ ARG BUILD_COMMIT
 RUN printf '{"version":"%s","commit":"%s"}\n' "${BUILD_VERSION}" "${BUILD_COMMIT}" > /app/VERSION
 
 # Stage 2: Distroless static runtime (no libc, no OpenSSL, no zlib; UID 65532)
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:aafe993665bf6200db38a02c11a9351e782a84b6a45e7f33b6695638c88e3931
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
 # Copy binary from builder
 COPY --from=builder /memvid-service /usr/local/bin/memvid-service
