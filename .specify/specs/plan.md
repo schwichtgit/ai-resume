@@ -216,12 +216,12 @@ ai-resume/
 | Language              | Rust                                  | Edition 2021 (MSRV 1.96, `Cargo.toml`) | Memory safety; sub-millisecond search; zero-cost abstractions |
 | Async Runtime         | Tokio                                 | 1 (full features)                      | Industry-standard async runtime for gRPC + HTTP servers       |
 | gRPC Framework        | Tonic                                 | 0.12                                   | Pure-Rust gRPC; tonic-build for codegen from .proto           |
-| gRPC Health           | tonic-health                          | 0.12                                   | Standard gRPC health checking protocol                        |
+| gRPC Health           | Generated from `memvid.proto`         | (codegen)                              | Own `Health` service; no tonic-health dependency              |
 | Serialization (Proto) | Prost                                 | 0.13                                   | Protobuf code generation paired with tonic                    |
 | HTTP Framework        | Axum                                  | 0.7                                    | Metrics endpoint; tower middleware compatibility              |
-| Middleware            | Tower + tower-http                    | 0.4 / 0.5                              | Layered middleware: tracing, CORS                             |
+| Middleware            | Tower                                 | 0.5                                    | Service abstractions shared by tonic and axum                 |
 | Memvid SDK            | memvid-core                           | 2.0.136                                | Native .mv2 file loading; hybrid/semantic/lexical search      |
-| Error Handling        | thiserror + anyhow                    | 2.0 / 1.0                              | Typed errors (ServiceError -> tonic::Status)                  |
+| Error Handling        | thiserror                             | 2.0                                    | Typed errors (ServiceError -> tonic::Status)                  |
 | Observability         | tracing + tracing-subscriber          | 0.1 / 0.3                              | Structured logging with env-filter and JSON output            |
 | Metrics               | metrics + metrics-exporter-prometheus | 0.24 / 0.16                            | Prometheus-compatible metric export                           |
 | Serialization (JSON)  | serde + serde_json                    | 1.0                                    | Profile metadata deserialization from .mv2 state              |
