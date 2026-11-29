@@ -222,9 +222,6 @@ Structured JSON logs via `tracing` crate:
 ```bash
 # Debug logging for this service
 RUST_LOG=ai_resume_memvid=debug cargo run
-
-# Trace all HTTP activity
-RUST_LOG=ai_resume_memvid=debug,tower_http=trace cargo run
 ```
 
 ## Project Structure
