@@ -68,14 +68,16 @@ default = []
 # real-memvid = ["memvid-core"]
 
 [patch.crates-io]
-# memvid-core 2.0.140 (latest release) pins vulnerable lopdf, zip and
-# ed25519-dalek, and upstream memvid/memvid has merged nothing since 2026-03.
-# Fork branch schwichtgit/memvid deps/advisories = v2.0.140 + memvid/memvid#256
-# (lopdf 0.42, pdf-extract 0.12) + memvid/memvid#262 (zip 9.2) + c99e22d
-# (ed25519-dalek 3.0 / curve25519-dalek 5.1, RUSTSEC-2026-0620).
-# Remove this patch once a memvid-core release contains all three fixes.
+# memvid-core 2.0.140 (latest release) pins vulnerable lopdf, zip,
+# ed25519-dalek, calamine and quick-xml, and upstream memvid/memvid has merged
+# nothing since 2026-03. Fork branch schwichtgit/memvid deps/advisories =
+# v2.0.140 + memvid/memvid#256 (lopdf 0.42, pdf-extract 0.12) +
+# memvid/memvid#262 (zip 9.2) + c99e22d (ed25519-dalek 3.0 / curve25519-dalek
+# 5.1, RUSTSEC-2026-0620) + 71d5e65 (calamine 0.38, quick-xml 0.42; drops
+# zip 0.6.6).
+# Remove this patch once a memvid-core release contains all four fixes.
 # Dependabot cannot bump a git rev; move it by hand. See docs/SECURITY.md.
-memvid-core = { git = "https://github.com/schwichtgit/memvid", rev = "c99e22d1370bb27fa85064f737344f3596998cd2" }
+memvid-core = { git = "https://github.com/schwichtgit/memvid", rev = "71d5e655023aa7e63ca952e1102c5455ba4031f1" }
 
 [lib]
 name = "ai_resume_memvid"
