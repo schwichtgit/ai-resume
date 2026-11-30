@@ -1,68 +1,20 @@
 # cargo-audit configuration for ai-resume-memvid.
 #
-# memvid-core is patched (Cargo.toml [patch.crates-io]) to the fork branch
-# schwichtgit/memvid deps/advisories: v2.0.140 + lopdf 0.42 (memvid/memvid#256)
-# + zip 9.2 (memvid/memvid#262) + ed25519-dalek 3.0 (fork commit c99e22d).
-# The fork pin resolved the lopdf advisory (RUSTSEC-2026-0187), every advisory
-# on memvid-core's direct zip dependency (formerly zip 7.4.0, now 9.4.1),
-# including RUSTSEC-2026-0546 and -0547, which only affected 7.4.0, and
-# RUSTSEC-2026-0620 (curve25519-dalek 4.1.3, now 5.1.0).
+# No advisories are suppressed: `cargo audit` (task memvid:audit) fails on any
+# vulnerability in Cargo.lock. Informational warnings (unmaintained, unsound)
+# are reported but do not fail the run.
 #
-# Suppressions below are what the fork pin does NOT fix: transitive advisories
-# reached through calamine 0.22.1, which memvid-core still caps at ^0.22 and
-# which pulls in zip 0.6.6 and quick-xml 0.30/0.31 -- all below their patched
-# releases. Upstream parser bumps are tracked at
-#   https://github.com/memvid/memvid/issues/242
+# Policy for a future entry: add it only when the fix is not reachable from
+# this crate (no patched release, or a dependency caps the version), and give
+# each ignore an inline comment stating the crate/version, why it is not
+# reachable at serving time, and a "Revisit YYYY-MM-DD" date. Mirror the
+# rationale in docs/SECURITY.md. Remove the entry as soon as Cargo.lock floors
+# the patched version.
 #
-# Reachability: this service opens a pre-built, trusted .mv2 read-only and serves
-# vector/lexical search (Memvid::open_read_only + .ask). It never invokes the
-# spreadsheet/XML parsers at serving time -- document parsing happens offline
-# in the `ingest` pipeline, not on the gRPC request path with untrusted input.
-# src/ has zero references to quick-xml/calamine/zip.
-#
-# zip 0.6.6 advisories accepted here fall into two groups.
-#
-# Extract-only (ZipArchive::extract / ZipStreamReader::extract writing an
-# archive to the filesystem): RUSTSEC-2026-0367 (SUID/SGID bits), -0368
-# (symlink targets), -0369 (Unix permissions), -0429 (process abort on a
-# symlink entry with a large declared size) and -0548 (local-header vs
-# central-directory name mismatch in ZipStreamReader extraction). calamine
-# opens archives with ZipArchive::new and reads entries in memory; it never
-# calls extract() nor uses ZipStreamReader, so this code is not reachable even
-# on the offline parsing path.
-#
-# Read path: RUSTSEC-2026-0545 (AES entries returned without checking the
-# authentication code when data ends early or is empty). This DOES sit on the
-# archive read path, as do the zip 0.6.6 CVEs accepted in the root .trivyignore
-# (GHSA-m665-v7pm-7grj, GHSA-8hxf-qr8p-62x4). Its acceptance rests on
-# memvid-service never opening a ZIP (or XLSX) at serving time, not on
-# extract() being unused.
-#
-# calamine 0.22.1 (RUSTSEC-2026-0436, 2026-11) panics and allocates without
-# bound in its CFB/OLE2 parser (legacy .xls) on malformed input; fixed in
-# calamine >=0.38.0, but memvid-core caps calamine ^0.22. Upstream PR
-# https://github.com/memvid/memvid/pull/263 only reaches calamine 0.36, so a
-# further bump to >=0.38 is still needed. The parser runs only when
-# memvid-core ingests a spreadsheet; memvid-service never does -- it opens the
-# one pre-built .mv2 and parses no documents, so a malformed .xls cannot reach
-# it. A calamine >=0.38 bump on the fork branch (dropping zip 0.6 and
-# quick-xml 0.30/0.31) would retire every entry below.
-#
-# Remove each ignore once the memvid-core build in use (a release, or the
-# fork rev) floors the patched versions.
-#
-# Re-reviewed 2026-11-29: fork pin in place; upstream memvid-core still
-# 2.0.140 and inactive (last merged PR 2026-03-16).
+# History: nine memvid-core transitive advisories (lopdf, zip, calamine,
+# quick-xml) were ignored here until the memvid-core fork pin
+# (Cargo.toml [patch.crates-io]) moved those crates to patched releases; the
+# last ones were removed 2026-11-29 with the calamine 0.38 bump.
 
 [advisories]
-ignore = [
-    "RUSTSEC-2026-0194", # quick-xml 0.30/0.31 (via calamine) quadratic run time on duplicate attribute names; parser unreachable at serving time
-    "RUSTSEC-2026-0195", # quick-xml 0.30/0.31 (via calamine) unbounded NsReader namespace allocation (DoS); parser unreachable at serving time
-    "RUSTSEC-2026-0367", # zip 0.6.6 (via calamine) preserves SUID/SGID bits in extract(); extract() never called
-    "RUSTSEC-2026-0368", # zip 0.6.6 (via calamine) extract() writes attacker-controlled symlinks; extract() never called
-    "RUSTSEC-2026-0369", # zip 0.6.6 (via calamine) extract() applies Unix permissions unsafely; extract() never called
-    "RUSTSEC-2026-0429", # zip 0.6.6 (via calamine) extract() aborts on symlink entry with large declared size; extract() never called. Revisit 2026-12-31.
-    "RUSTSEC-2026-0436", # calamine 0.22.1 (<0.38.0) CFB/OLE2 (.xls) parser panic + unbounded allocation on malformed input; no spreadsheet parsed at serving time. Revisit 2026-12-31.
-    "RUSTSEC-2026-0545", # zip 0.6.6 (via calamine) AES entry returned without auth-code check on early/empty data; read path, but no ZIP opened at serving time. Revisit 2026-12-31.
-    "RUSTSEC-2026-0548", # zip 0.6.6 (via calamine) ZipStreamReader extracts under local-header name differing from central directory; extraction path never used. Revisit 2026-12-31.
-]
+ignore = []
