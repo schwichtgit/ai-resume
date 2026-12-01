@@ -15,30 +15,15 @@
 #
 # Reference: https://aquasecurity.github.io/trivy/latest/docs/configuration/filtering/#by-finding-ids
 
-# zip 0.6.6 (via calamine 0.22.1) in the memvid binary. memvid-core is pinned
-# to the fork branch schwichtgit/memvid deps/advisories (memvid-service/Cargo.toml
-# [patch.crates-io]), which moved memvid-core's direct zip dependency from
-# 7.4.0 to 9.4.1 and lopdf to 0.42; that resolved GHSA-6fj4-rcr3-r7rr (lopdf)
-# and CVE-2026-115907, -115908 and -115909, which were entries here until
-# 2026-11-29 and no longer appear in an unsuppressed scan. What is left comes
-# from calamine 0.22.1, which memvid-core still caps at ^0.22 and which pulls
-# zip 0.6.6; the fixes are zip 9.0.5 / 9.0.0, reachable only through a
-# calamine >=0.38 bump (memvid/memvid#242). Trivy reports the CVE IDs; the
-# GHSA aliases are noted per line. The RUSTSEC advisories for the same crate
-# are accepted separately in memvid-service/.cargo/audit.toml.
-#
-# Neither is extract-only. CVE-2026-115905 (CRITICAL, "zip cloaking") is a
-# parser differential between the local and central directory headers, and
-# -115906 (AES HMAC check skipped on premature EOF) is on the read path too.
-# The acceptance rests on the service never opening an archive: memvid-service
-# opens one pre-built .mv2 read-only and serves search over it, and no
-# ZIP/XLSX is parsed at serving time. src/ has zero references to zip or
-# calamine. The zip code is linked in only because memvid-core bundles its
-# document parsers; documents are parsed offline by the ingest pipeline. No
-# code-scanning alert number at time of writing.
-# Re-reviewed 2026-11-29: fork pin in place; calamine 0.22 path unchanged.
-CVE-2026-115905  # accepted: zip 0.6.6 header parser differential (GHSA-m665-v7pm-7grj); no archive opened at serving time. Revisit 2026-12-31.
-CVE-2026-115906  # accepted: zip 0.6.6 AES HMAC bypass on premature EOF (GHSA-8hxf-qr8p-62x4); no archive opened at serving time. Revisit 2026-12-31.
+# No active suppressions. Trivy runs with an empty ignore set: any finding fails.
+
+# History: the zip 0.6.6 entries (CVE-2026-115905, -115906) and, before them,
+# the lopdf and zip 7.4.0 entries (GHSA-6fj4-rcr3-r7rr, CVE-2026-115907, -115908,
+# -115909) were inherited from memvid-core 2.0.140 in the memvid binary. The
+# memvid-core fork pin (memvid-service/Cargo.toml [patch.crates-io]) moved lopdf
+# to 0.42, zip to 9.2 and, on 2026-11-29, calamine to 0.38 and quick-xml to 0.42,
+# which removed zip 0.6.6 from the dependency graph. All were removed rather than
+# re-dated once an unsuppressed scan no longer reported them. See docs/SECURITY.md.
 
 # History: the seven libc6/Trixie entries that lived here were all inherited from the
 # memvid runtime when it was based on distroless/cc-debian13. That base was
