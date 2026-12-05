@@ -74,10 +74,10 @@ default = []
 # v2.0.140 + memvid/memvid#256 (lopdf 0.42, pdf-extract 0.12) +
 # memvid/memvid#262 (zip 9.2) + c99e22d (ed25519-dalek 3.0 / curve25519-dalek
 # 5.1, RUSTSEC-2026-0620) + 71d5e65 (calamine 0.38, quick-xml 0.42; drops
-# zip 0.6.6).
-# Remove this patch once a memvid-core release contains all four fixes.
+# zip 0.6.6) + 25ab2ff (calamine 0.39, RUSTSEC-2026-0628; MSRV 1.89).
+# Remove this patch once a memvid-core release contains all five fixes.
 # Dependabot cannot bump a git rev; move it by hand. See docs/SECURITY.md.
-memvid-core = { git = "https://github.com/schwichtgit/memvid", rev = "71d5e655023aa7e63ca952e1102c5455ba4031f1" }
+memvid-core = { git = "https://github.com/schwichtgit/memvid", rev = "25ab2ff3f8d802d4151d5a172315549914ec1baf" }
 
 [lib]
 name = "ai_resume_memvid"
