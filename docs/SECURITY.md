@@ -443,7 +443,7 @@ report the advisory. The suppressions in `.trivyignore` and
 `[patch.crates-io]` to a git rev on
 [schwichtgit/memvid](https://github.com/schwichtgit/memvid), branch
 [`deps/advisories`](https://github.com/schwichtgit/memvid/tree/deps/advisories):
-upstream tag v2.0.140 plus four commits:
+upstream tag v2.0.140 plus five commits:
 
 | Commit                                                                                             | Change                                   | Upstream                                                       |
 | -------------------------------------------------------------------------------------------------- | ---------------------------------------- | -------------------------------------------------------------- |
@@ -451,6 +451,7 @@ upstream tag v2.0.140 plus four commits:
 | [`7f81d48`](https://github.com/schwichtgit/memvid/commit/7f81d489d8d0f3df56ce0d7bd69451341a474c9e) | zip 9.2 for the OOXML readers            | [memvid/memvid#262](https://github.com/memvid/memvid/pull/262) |
 | [`c99e22d`](https://github.com/schwichtgit/memvid/commit/c99e22d1370bb27fa85064f737344f3596998cd2) | ed25519-dalek 3.0 (curve25519-dalek 5.1) | none (fork only)                                               |
 | [`71d5e65`](https://github.com/schwichtgit/memvid/commit/71d5e655023aa7e63ca952e1102c5455ba4031f1) | calamine 0.38, quick-xml 0.42            | none (fork only)                                               |
+| [`25ab2ff`](https://github.com/schwichtgit/memvid/commit/25ab2ff3f8d802d4151d5a172315549914ec1baf) | calamine 0.39 (Rust 1.89)                | none (fork only)                                               |
 
 `memvid-core` is also built with `default-features = false` (features `lex`
 and `simd`), which drops the `pdf-extract` crate entirely.
@@ -492,6 +493,23 @@ strings on malformed input. calamine 0.38 needs Rust 1.88, so the fork's
 toolchain), and the fork's `lib.rs` allows `clippy::collapsible_if` crate-wide
 to keep the ported code close to upstream.
 
+calamine 0.38 is itself affected by `RUSTSEC-2026-0628`: crafted `.xls`,
+`.xlsb` and `.ods` files cause panics and unbounded allocations (DoS), fixed
+in calamine 0.39.0. Commit `25ab2ff` moved calamine to 0.39.0, which adds the
+`cfb` 0.16.0 crate (calamine replaced its own compound-file parser) and needs
+Rust 1.89, so the fork's `rust-version` moved from 1.88 to 1.89. No reader
+code changed. memvid uses calamine only for `.xls` and `.xlsx` (`Xls`,
+`Xlsx`); `.xlsb` and `.ods` are not routed to calamine. Running the XLS and
+XLSX readers over calamine's 149 test workbooks before and after the bump
+gave identical output for 132. Of the other 17, seven crafted `.xls` files
+panicked or aborted on an allocation failure under 0.38 and now return an
+error or read cleanly. The remaining ten all match items in the calamine
+0.39 changelog: different error strings for malformed compound files,
+rejection of a malformed FAT and of a zip whose local headers disagree with
+the central directory, sheets containing newer Excel error values (`#SPILL!`,
+unknown `#FOO!`) that 0.38 silently dropped, and two oversized sparse-range
+files not run against 0.38.
+
 **Not covered:** no advisory suppressions remain; `cargo audit` and Trivy run
 with empty ignore lists. `lru` 0.12.5 (via tantivy) still carries two
 `unsound` warnings (`RUSTSEC-2026-0002`, `-0253`; Trivy reports
@@ -503,8 +521,8 @@ hand: push the change to the fork branch, update `rev` in `Cargo.toml`, then
 run `cargo update -p memvid-core`.
 
 **Removal:** drop the `[patch.crates-io]` entry once a `memvid-core` release on
-crates.io contains all four fixes (floors lopdf >= 0.42, zip >= 9.0.5,
-ed25519-dalek >= 3.0 and calamine >= 0.38 with quick-xml >= 0.42), then
+crates.io contains all five fixes (floors lopdf >= 0.42, zip >= 9.0.5,
+ed25519-dalek >= 3.0 and calamine >= 0.39 with quick-xml >= 0.42), then
 run `cargo update -p memvid-core` and re-check `cargo audit` and Trivy.
 
 ### Resolved Trivy Findings
@@ -533,6 +551,21 @@ suppressions; the Dependabot alerts close once the change reaches `main`.
 **Reviewed:** 2026-11-29
 
 ### Resolved cargo audit Findings
+
+#### RUSTSEC-2026-0628: calamine malformed-file DoS in memvid-service (Resolved)
+
+**Package:** `calamine` 0.38.0, transitive via `memvid-core` (fork pin) in
+`memvid-service`
+**Advisory:** `RUSTSEC-2026-0628` (crafted `.xls`, `.xlsb` or `.ods` files
+cause panics and unbounded allocations; fixed in 0.39.0)
+
+**Disposition:** Not suppressed. Resolved on 2026-12-05 by fork commit
+`25ab2ff` ([memvid-core fork pin](#memvid-core-fork-pin)), which moved calamine
+to 0.39.0. `cargo audit` reports zero vulnerabilities with the empty ignore
+list. memvid-service does not parse spreadsheets at serving time.
+
+**Status:** Resolved (fork pin)
+**Reviewed:** 2026-12-05
 
 #### zip, quick-xml and calamine advisories in memvid-service (Resolved)
 
