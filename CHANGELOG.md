@@ -7,6 +7,103 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.11] - 2026-12-05
+
+A security release. memvid-service now builds `memvid-core` from a fork that
+carries the upstream fixes the unmaintained crate never released, and with
+it every accepted-risk suppression in the repository is gone:
+`.trivyignore` and `memvid-service/.cargo/audit.toml` have no active
+entries. It also fixes a critical `cross-spawn` and a high `minimatch`
+advisory in the frontend tooling. Application behaviour is unchanged; gRPC
+responses and Prometheus metrics were compared against v0.2.10.
+
+### Upgrade notes
+
+- **memvid-core comes from a git fork** (#738, #739, #740, #759):
+  `schwichtgit/memvid`, branch `deps/advisories`, pinned by commit in
+  `memvid-service/Cargo.toml` (`[patch.crates-io]`). The container build
+  fetches it from GitHub. Dependabot cannot bump a git `rev`, so the pin is
+  moved by hand; it is removed once an upstream `memvid-core` release
+  carries these fixes (memvid/memvid#260, #261, #262).
+
+### Security
+
+- **`memvid-core` fork pin** (#738, #739, #740, #759), on top of upstream
+  v2.0.140:
+  - `lopdf` 0.39 -> 0.42 and `pdf-extract` dropped (memvid/memvid#256):
+    GHSA-6fj4-rcr3-r7rr / RUSTSEC-2026-0187.
+  - `zip` 7.4 -> 9.4 (memvid/memvid#262): CVE-2026-115905 (critical) to
+    -115909 and RUSTSEC-2026-0546/-0547.
+  - `ed25519-dalek` 2.2 -> 3.0 and `curve25519-dalek` 4.1.3 -> 5.1.0:
+    RUSTSEC-2026-0620 (AVX-512 backend). Signatures are byte-identical
+    across versions; tested with RFC 8032 vectors and a 2,000-key
+    cross-version check.
+  - `calamine` 0.22 -> 0.38 and `quick-xml` 0.31 -> 0.42, which removes
+    `zip` 0.6.6: RUSTSEC-2026-0194, -0195, -0367 to -0369, -0429, -0436,
+    -0545, -0548. Reader output is identical on 25 generated Office
+    fixtures.
+
+  Dependabot alerts #132 and #136-#140 are resolved; `docs/SECURITY.md`
+  records the fork, its five commits and how to remove it.
+
+- **`cross-spawn` 7.0.6 -> 7.1.2** (#742): CVE-2026-137199 (critical,
+  command injection on Windows when spawning batch files). Development
+  only, through `eslint`.
+
+- **`minimatch` override `^11.0.3` -> `^11.0.10`** (#744):
+  GHSA-cf2h-pxjq-68xw (high), GHSA-c859-jr93-m5j4 and GHSA-hqmv-qgp3-jx75.
+  Development only, through `eslint` and `typescript-eslint`.
+
+- **Suppression refresh** (#735): the expired `lopdf` entry and the `zip`
+  entries were re-dated, then removed by the fork pin.
+
+- **`calamine` 0.38 -> 0.39** (#759), as a fifth fork commit:
+  RUSTSEC-2026-0628, crafted `.xls`, `.xlsb` or `.ods` files causing panics
+  and unbounded allocation. Run against calamine's own 149 test workbooks,
+  seven files that crashed 0.38 now fail cleanly; the rest read identically
+  or differ only as calamine 0.39's changelog describes. `memvid-core`'s
+  minimum Rust version rises to 1.89.
+
+- **`filelock` 4.3.2 in both Python services** (#758, #760): closes
+  Dependabot alerts #176-#205, a batch of low and medium advisories,
+  mostly in Windows lock handling. Development and transitive only
+  (`poetry` in api-service; `huggingface-hub` and `torch` in ingest).
+
+### Changed
+
+- **Unused `memvid-service` dependencies removed** (#737): `anyhow`,
+  `tonic-health` and `tower-http`, which Cargo 1.100 reported as unused.
+
+### Dependencies
+
+- **`api-service`** (#732, #757): `grpcio` and `grpcio-tools` 1.86.0
+  with regenerated stubs; the OpenTelemetry family 1.45.3 / 0.66b3, moved
+  together; `httpx` 0.29.0 (also in `ingest`; no code changes);
+  `pydantic` 2.14.4 with `pydantic-core` 2.50.5; development: `poetry`
+  2.5.2 and `ruff` 0.17.6 in both Python services.
+
+- **`ingest`** (#732): `sentence-transformers` 6.3.0; embeddings verified
+  bit-identical to 6.2.0.
+
+- **`memvid-service`** (#732, #757): `metrics` 0.25.1 and
+  `metrics-exporter-prometheus` 0.19.0, with identical `/metrics` output;
+  `hyper` 1.13.0; Rust 1.100.1 (builder image and `rust-toolchain.toml`).
+
+- **Base images** (#732, #757): `node` 26.14.0 and
+  `distroless/static-debian13` refreshed.
+
+- **Frontend** (#732, #736, #757): `vite` 8.4.1, `lucide-react` 1.86.0,
+  `react-resizable-panels` 4.27.0, `react-router` 8.5.3, `recharts` 3.11.3,
+  `tailwind-merge` 3.7.3, `@tanstack/react-query` 5.108.4; development:
+  `@testing-library/jest-dom` 8.0.0 (major; no test changes), `vitest` and
+  `@vitest/coverage-v8` 5.1.2, `eslint` 10.16.0, `typescript-eslint` 8.74.0,
+  `@playwright/test` 1.65.2, `markdownlint-cli2` 0.24.2.
+
+- **Actions** (#732, #736, #757): `cosign-installer` 4.1.4 (cosign 3.1.5),
+  `setup-node` 7.2.0, `setup-uv` 10.4.2, `install-action` 2.90.12,
+  `download-syft` 0.24.4, `upload-sarif` 4.39.5 and `sonarqube-scan-action`
+  8.5.1.
+
 ## [0.2.10] - 2026-11-22
 
 A maintenance release of dependency currency, with one Rust security fix.
@@ -2174,7 +2271,8 @@ documentation overhaul. No new product features since alpha.23.
 - Container images hardened with distroless runtime and SBOM
 - Base image upgrades to address known CVEs
 
-[Unreleased]: https://github.com/schwichtgit/ai-resume/compare/v0.2.10...HEAD
+[Unreleased]: https://github.com/schwichtgit/ai-resume/compare/v0.2.11...HEAD
+[0.2.11]: https://github.com/schwichtgit/ai-resume/compare/v0.2.10...v0.2.11
 [0.2.10]: https://github.com/schwichtgit/ai-resume/compare/v0.2.9...v0.2.10
 [0.2.9]: https://github.com/schwichtgit/ai-resume/compare/v0.2.8...v0.2.9
 [0.2.8]: https://github.com/schwichtgit/ai-resume/compare/v0.2.7...v0.2.8
