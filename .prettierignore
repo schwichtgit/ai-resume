@@ -41,6 +41,7 @@ claude-project-foundation-PLAN.md
 .claude/PLAN.md
 .claude/mind.*
 .claude/worktrees/
+.github/modernize/
 LICENSE
 .cpf/scripts/hooks/pre-commit
 .cpf/scripts/hooks/commit-msg
