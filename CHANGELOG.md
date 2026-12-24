@@ -7,12 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.12] - 2026-12-21
+## [0.2.12] - 2026-12-23
 
-A security and maintenance release. It fixes three groups of advisories
-found in v0.2.11 after it shipped -- `glibc` in the api-service and ingest
-base, `busybox` in the frontend base, and `serde_json` in memvid-service --
-and moves every service to current dependencies. Application behaviour is
+A security and maintenance release. It fixes advisories found in v0.2.11
+after it shipped -- `glibc` in the api-service and ingest base, `busybox` in
+the frontend base, `serde_json` in memvid-service, `docutils` in api-service,
+`transformers` in ingest and `es-toolkit` in the frontend -- and moves every
+service to current dependencies. Application behaviour is
 unchanged; no accepted-risk suppressions were added, and `.trivyignore` and
 `memvid-service/.cargo/audit.toml` still have no active entries.
 
@@ -34,6 +35,19 @@ unchanged; no accepted-risk suppressions were added, and `.trivyignore` and
 
 - **`semver` 6.3.1 -> 6.3.2 in the frontend** (#775): GHSA-rfgr-cjwv-66j6.
   Build time only, through `@babel/core`.
+
+- **`transformers` 5.15.1 -> 5.27.1 in ingest** (#784): GHSA-p9cj-vqc4-6qf6
+  (high, model-pin bypass in `serve`). `huggingface-hub` moves to 2.8.0 with
+  it and brings in `httpx2` and `httpcore2`. Both are locked at 2.18.1, past
+  CVE-2026-84382 and CVE-2026-84381 (high); that needed `idna` 3.15 -> 3.22.
+  Embeddings for 145 sample texts are identical before and after.
+
+- **`docutils` 0.22.4 -> 0.23.2 in api-service** (#784): GHSA-c3cf-rq9c-2hg9
+  (high, LaTeX writer) and GHSA-v94f-35v7-v735 (medium, HTML writer). It
+  ships in the image through `fastmcp`.
+
+- **`es-toolkit` 1.45.1 -> 1.54.0 in the frontend** (#784):
+  GHSA-mc5p-3gj7-h877 (high, `compat.template`), through `recharts`.
 
 ### Changed
 
@@ -60,7 +74,8 @@ unchanged; no accepted-risk suppressions were added, and `.trivyignore` and
   `react-router` 8.5.5, `react-hook-form` 7.93.0, `react-day-picker`
   10.0.3, `react-resizable-panels` 4.27.5, `tw-animate-css` 1.5.0, `vite`
   8.4.4; development: `@playwright/test` 1.66.1, `eslint` 10.17.0,
-  `typescript-eslint` 8.76.0, `jsdom` 31.3.0 and `prettier` 3.10.3.
+  `typescript-eslint` 8.76.0, `jsdom` 31.3.0 and `prettier` 3.10.3;
+  `markdownlint-cli2` 0.25.0 (#784).
 
 - **Actions** (#775, #777): `codeql-action/upload-sarif` 4.39.7 and
   `install-action` 2.91.3.
