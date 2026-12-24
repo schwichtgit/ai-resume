@@ -7,6 +7,79 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.12] - 2026-12-23
+
+A security and maintenance release. It fixes advisories found in v0.2.11
+after it shipped -- `glibc` in the api-service and ingest base, `busybox` in
+the frontend base, `serde_json` in memvid-service, `docutils` in api-service,
+`transformers` in ingest and `es-toolkit` in the frontend -- and moves every
+service to current dependencies. Application behaviour is
+unchanged; no accepted-risk suppressions were added, and `.trivyignore` and
+`memvid-service/.cargo/audit.toml` still have no active entries.
+
+### Security
+
+- **`ubi10/ubi-micro` runtime base refreshed** (#775, #777) for api-service
+  and ingest: `glibc` 2.39-147.el10_3 -> 2.39-147.el10_3.2, fixing
+  CVE-2026-136270 (high) and CVE-2026-84243.
+
+- **Alpine 3.24.4 -> 3.25.1** for the frontend runtime (#775, #777), with
+  `busybox` 1.37.0-r32 -> 1.38.0-r13: CVE-2026-124747 (high, heap overflow in
+  `wget` FTP resume) and CVE-2026-38754. The 3.25 images themselves ship
+  r9; the Dockerfile's `apk upgrade` installs r13 on both architectures
+  (Alpine published the arm64 build on 2026-12-20).
+
+- **`serde_json` 1.0.154 -> 1.0.157 in memvid-service** (#775):
+  RUSTSEC-2026-0649, -0650 (stack overflow parsing untrusted input) and
+  -0659. These failed the weekly Security Scan on 2026-12-07 and 12-15.
+
+- **`semver` 6.3.1 -> 6.3.2 in the frontend** (#775): GHSA-rfgr-cjwv-66j6.
+  Build time only, through `@babel/core`.
+
+- **`transformers` 5.15.1 -> 5.27.1 in ingest** (#784): GHSA-p9cj-vqc4-6qf6
+  (high, model-pin bypass in `serve`). `huggingface-hub` moves to 2.8.0 with
+  it and brings in `httpx2` and `httpcore2`. Both are locked at 2.18.1, past
+  CVE-2026-84382 and CVE-2026-84381 (high); that needed `idna` 3.15 -> 3.22.
+  Embeddings for 145 sample texts are identical before and after.
+
+- **`docutils` 0.22.4 -> 0.23.2 in api-service** (#784): GHSA-c3cf-rq9c-2hg9
+  (high, LaTeX writer) and GHSA-v94f-35v7-v735 (medium, HTML writer). It
+  ships in the image through `fastmcp`.
+
+- **`es-toolkit` 1.45.1 -> 1.54.0 in the frontend** (#784):
+  GHSA-mc5p-3gj7-h877 (high, `compat.template`), through `recharts`.
+
+### Changed
+
+- **Prettier ignores `.github/modernize/`** (#774): generated files a
+  VS Code extension writes there are git-ignored by a nested `.gitignore`,
+  which prettier does not read, so local `task lint` failed on them.
+
+### Dependencies
+
+- **`api-service`** (#775, #777): `fastapi` 0.168.3 (two minors, additive
+  dependency features only; `starlette` stays 1.10.0); the OpenTelemetry
+  family 1.46.2 / 0.67b2, moved together; `pydantic-settings` 2.16.4.
+
+- **`memvid-service`** (#775): `tokio` 1.54.2, `tonic`, `tonic-prost` and
+  `tonic-prost-build` 0.14.11, `hyper` 1.13.1, `chrono` 0.4.46, `serde`
+  1.0.230 and `tracing-subscriber` 0.3.24. The memvid-core fork pin is
+  unchanged.
+
+- **Base images** (#775, #777): `node` 26.15.0 for the frontend builder.
+
+- **Frontend** (#775, #778): the OpenTelemetry web packages 3.2.0 (exporter
+  0.303.0), all Radix UI primitives (several minors; only opt-in props
+  added), `@tanstack/react-query` 5.108.9, `lucide-react` 1.94.0,
+  `react-router` 8.5.5, `react-hook-form` 7.93.0, `react-day-picker`
+  10.0.3, `react-resizable-panels` 4.27.5, `tw-animate-css` 1.5.0, `vite`
+  8.4.4; development: `@playwright/test` 1.66.1, `eslint` 10.17.0,
+  `typescript-eslint` 8.76.0, `jsdom` 31.3.0 and `prettier` 3.10.3;
+  `markdownlint-cli2` 0.25.0 (#784).
+
+- **Actions** (#775, #777): `codeql-action/upload-sarif` 4.39.7 and
+  `install-action` 2.91.3.
+
 ## [0.2.11] - 2026-12-05
 
 A security release. memvid-service now builds `memvid-core` from a fork that
@@ -2271,7 +2344,8 @@ documentation overhaul. No new product features since alpha.23.
 - Container images hardened with distroless runtime and SBOM
 - Base image upgrades to address known CVEs
 
-[Unreleased]: https://github.com/schwichtgit/ai-resume/compare/v0.2.11...HEAD
+[Unreleased]: https://github.com/schwichtgit/ai-resume/compare/v0.2.12...HEAD
+[0.2.12]: https://github.com/schwichtgit/ai-resume/compare/v0.2.11...v0.2.12
 [0.2.11]: https://github.com/schwichtgit/ai-resume/compare/v0.2.10...v0.2.11
 [0.2.10]: https://github.com/schwichtgit/ai-resume/compare/v0.2.9...v0.2.10
 [0.2.9]: https://github.com/schwichtgit/ai-resume/compare/v0.2.8...v0.2.9
