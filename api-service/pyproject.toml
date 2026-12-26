@@ -7,25 +7,25 @@ requires-python = ">=3.14"
 readme = "README.md"
 license = {text = "MIT"}
 dependencies = [
-    "fastapi>=0.168.3",
-    "starlette>=1.8.0",
+    "fastapi>=0.168.4",
+    "starlette>=1.11.2",
     "setuptools>=84.2.1",
     "uvicorn[standard]>=0.52.4",
-    "python-multipart>=0.0.34",
+    "python-multipart>=0.0.37",
     "httpx>=0.29.0",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
-    "grpcio>=1.86.0",
-    "grpcio-tools>=1.86.0",
+    "grpcio>=1.86.1",
+    "grpcio-tools>=1.86.1",
     # Not transitive-by-accident: the committed stubs under
     # ai_resume_api/proto/ call ValidateProtobufRuntimeVersion(7, 35, 1) at
     # import, so this floor is a hard runtime requirement of this package.
     # scripts/check-proto-drift.sh keeps it honest.
-    "protobuf>=7.36.2",
+    "protobuf>=7.37.1",
     "opentelemetry-api>=1.46.2",
     "opentelemetry-sdk>=1.46.2",
     "opentelemetry-instrumentation-fastapi>=0.67b2",
-    "prometheus-client>=0.26.0",
+    "prometheus-client>=0.27.0",
     "prometheus-fastapi-instrumentator>=8.1.0",
     "structlog>=26.1.0",
     "cachetools>=7.2.8",
