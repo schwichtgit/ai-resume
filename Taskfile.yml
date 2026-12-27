@@ -135,7 +135,15 @@ tasks:
 
   test:
     desc: Unit test all services
-    deps: [frontend:test, api:test, memvid:test, ingest:test]
+    deps: [frontend:test, api:test, memvid:test, ingest:test, test:watchdog]
+
+  test:watchdog:
+    desc: Test the container watchdog with a fake podman
+    cmds:
+      - ./scripts/test-health-watchdog.sh
+    sources:
+      - deployment/health-watchdog.sh
+      - scripts/test-health-watchdog.sh
 
   test:coverage:
     desc: Unit test all services with coverage

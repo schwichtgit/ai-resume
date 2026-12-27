@@ -200,12 +200,13 @@ starts it: on systemd hosts that is `podman-restart.service`, which runs
 `unless-stopped` are left stopped.
 
 The services in `deployment/compose.yaml` therefore use `restart: always`.
-Production ran with `unless-stopped` until 0.2.6, and both outages in
-October 2026 were router reboots that brought back every other container on
-the host but none of these.
+Production ran with `unless-stopped` until 0.2.6.
 
-On a host without systemd (the production router runs OpenWrt), make sure
-the boot sequence starts `always` containers, then check after a reboot:
+The policy alone does nothing on a host without systemd, and the production
+router runs OpenWrt. Every restart of the router from October to December 2026
+took both sites down until somebody started the containers by hand; the last
+one, a power cut, for more than two days. Install the watchdog below there,
+then check after a reboot:
 
 ```bash
 podman ps -a --format '{{.Names}} {{.Status}}'
@@ -214,6 +215,46 @@ podman inspect ai-resume-api --format '{{.HostConfig.RestartPolicy.Name}}'   # e
 
 An existing container keeps the policy it was created with; recreate it
 (`podman compose up -d --force-recreate`) to pick up a changed policy.
+
+### Container Watchdog
+
+`deployment/health-watchdog.sh` starts a site's containers when they exist but
+are not running: memvid, then api, then frontend, waiting up to 40 seconds for
+each of the first two to be healthy. Cron runs it every five minutes, once per
+site. It needs only busybox `sh` and `podman`.
+
+It only runs `podman start`. It never creates, recreates, pulls or removes a
+container, so a missing one is logged and needs a deploy. A container that
+runs but is unhealthy is logged, not restarted. Without systemd, podman does
+not run health checks on its own, so do not rely on this to notice one.
+
+**Install** on the host, as root. Copy the script into each site's directory
+and add one line per site with `crontab -e`:
+
+```text
+*/5 * * * * AI_RESUME_DIR=/mnt/configs/ai-resume-jane AI_RESUME_PREFIX=ai-resume /mnt/configs/ai-resume-jane/health-watchdog.sh
+*/5 * * * * AI_RESUME_DIR=/mnt/configs/ai-resume-frank AI_RESUME_PREFIX=frank-ai-resume /mnt/configs/ai-resume-frank/health-watchdog.sh
+```
+
+`AI_RESUME_PREFIX` is the container name without `-memvid`, `-api` or
+`-frontend`.
+
+**Pause** it before stopping containers on purpose or deploying; otherwise it
+starts them again within five minutes:
+
+```bash
+touch /mnt/configs/ai-resume-frank/.watchdog-paused
+rm /mnt/configs/ai-resume-frank/.watchdog-paused   # resume
+```
+
+**Check** it by stopping one container and running the cron command by hand.
+It logs to syslog, and only when it starts something or something is wrong:
+
+```bash
+logread -e ai-resume-watchdog
+```
+
+**Uninstall** by removing the cron line and the script.
 
 ### Security Hardening
 
