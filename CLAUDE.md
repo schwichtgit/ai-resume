@@ -322,12 +322,13 @@ itself (not `.claude/settings.json`). They call the cpf checks runtime in
 | `validate-pr.sh`    | Pre-bash              | Validates PR titles and descriptions                                         |
 | `post-edit.sh`      | Post-edit             | Auto-formats the edited file                                                 |
 | `format-changed.sh` | On stop               | Auto-formats changed files by detected language (runs before quality checks) |
-| `verify-quality.sh` | On stop               | `verify.sh --boundary agent`: `task lint` (blocking), `task test` (advisory) |
+| `verify-quality.sh` | On stop               | `verify.sh --boundary agent`: `task lint` and `task test`, both blocking     |
 
 What the stop hook runs is set in `.cpf/policy.json` (project-owned;
 `verify-quality.orchestrator` is `task`, so the Taskfile is the source of
-truth). `.claude/settings.json` additionally wires the project's own
-`format-changed.sh` on stop.
+truth). A missing tool fails instead of warning (`on_missing_runner`). After
+Stop has blocked once, the next stop is not checked. `.claude/settings.json`
+additionally wires the project's own `format-changed.sh` on stop.
 
 ### Coverage Threshold
 
@@ -481,14 +482,22 @@ gh api --method PATCH repos/schwichtgit/ai-resume/code-scanning/alerts/1 \
 ## Git Hooks
 
 - The git hooks come from the cpf checks runtime: sources in
-  `.cpf/scripts/hooks/` (`pre-commit`, `commit-msg`), installed into git's
-  hooks directory (`.git/hooks`) by `task setup:hooks`. Run it after cloning;
-  it is a no-op when the installed hooks already match their sources.
+  `.cpf/scripts/hooks/`, installed into git's hooks directory (`.git/hooks`)
+  by `task setup:hooks`. Run it after cloning; it is a no-op when the
+  installed hooks already match their sources.
 - `pre-commit` blocks forbidden files (`.env`, keys, credentials) and known
   token patterns, blocks direct commits to `main`, and lints staged files.
-  eslint, prettier and markdownlint are skipped locally with a warning:
-  the runtime only resolves node tools from a root `node_modules`, and ours
-  live in `frontend/`. CI checks them.
+  Tools come from the lockfiles: node linters from `frontend/`
+  (`node.root` in `.cpf/policy.json`), Python linters from each service's
+  `.venv`.
+- `post-checkout`, `post-merge` and `post-rewrite` keep the toolchain
+  (`frontend/node_modules` and every uv `.venv`) in step with the lockfiles.
+  A new worktree syncs by itself; after a pull or branch switch they print
+  the command. Commits and Stop are refused while it is stale:
+  `bash .cpf/runtime/pins.sh ensure`. This needs `uv` on every machine.
+- `ci-base.yml` is cpf-managed too and used unmodified. It takes the Node
+  version from `frontend/.nvmrc`; keep that in step with `NODE_VERSION` in
+  `ci.yml`.
 - `commit-msg` enforces Conventional Commits and rejects emoji, AI-isms,
   Co-Authored-By trailers and a standalone "Claude" ("Claude Code" is
   allowed).

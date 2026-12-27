@@ -76,8 +76,7 @@ tasks:
     cmds:
       - ./.cpf/scripts/install-hooks.sh
     status:
-      - cmp -s "$(git rev-parse --git-path hooks)/pre-commit" .cpf/scripts/hooks/pre-commit
-      - cmp -s "$(git rev-parse --git-path hooks)/commit-msg" .cpf/scripts/hooks/commit-msg
+      - for h in .cpf/scripts/hooks/*; do cmp -s "$(git rev-parse --git-path hooks)/${h##*/}" "$h" || exit 1; done
 
   lint:
     desc: Lint all services and root assets (matches CI ci-base coverage)
