@@ -7,6 +7,8 @@ vars:
 tasks:
   setup:
     desc: Create venv and install dependencies
+    # Parallel dependents must wait for one sync (see frontend/Taskfile.yml).
+    run: once
     # Fingerprint the manifest and lock, not "does .venv exist". A bare
     # existence check never re-synced after a lockfile bump, so `task lint`
     # kept running whatever tool versions were already installed while CI --
