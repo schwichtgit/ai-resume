@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.12] - 2026-12-23
+## [0.2.12] - 2026-12-26
 
 A security and maintenance release. It fixes advisories found in v0.2.11
 after it shipped -- `glibc` in the api-service and ingest base, `busybox` in
@@ -57,28 +57,32 @@ unchanged; no accepted-risk suppressions were added, and `.trivyignore` and
 
 ### Dependencies
 
-- **`api-service`** (#775, #777): `fastapi` 0.168.3 (two minors, additive
-  dependency features only; `starlette` stays 1.10.0); the OpenTelemetry
-  family 1.46.2 / 0.67b2, moved together; `pydantic-settings` 2.16.4.
+- **`api-service`** (#775, #777, #797): `fastapi` 0.168.4 (two minors,
+  additive dependency features only) and `starlette` 1.11.2; the
+  OpenTelemetry family 1.46.2 / 0.67b2, moved together; `grpcio` and
+  `grpcio-tools` 1.86.1 with regenerated stubs, `protobuf` 7.37.1;
+  `pydantic-settings` 2.16.4, `python-multipart` 0.0.37 and
+  `prometheus-client` 0.27.0.
 
-- **`memvid-service`** (#775): `tokio` 1.54.2, `tonic`, `tonic-prost` and
-  `tonic-prost-build` 0.14.11, `hyper` 1.13.1, `chrono` 0.4.46, `serde`
-  1.0.230 and `tracing-subscriber` 0.3.24. The memvid-core fork pin is
-  unchanged.
+- **`memvid-service`** (#775, #797): `tokio` 1.55.0, `tonic`, `tonic-prost`
+  and `tonic-prost-build` 0.14.11, `hyper` 1.13.1, `chrono` 0.4.46, `serde`
+  1.0.230, `thiserror` 2.0.24 and `tracing-subscriber` 0.3.24. The
+  memvid-core fork pin is unchanged.
 
-- **Base images** (#775, #777): `node` 26.15.0 for the frontend builder.
+- **Base images** (#775, #777, #797): `node` 26.15.1 for the frontend builder.
 
-- **Frontend** (#775, #778): the OpenTelemetry web packages 3.2.0 (exporter
+- **Frontend** (#775, #778, #784, #797): the OpenTelemetry web packages 3.2.0 (exporter
   0.303.0), all Radix UI primitives (several minors; only opt-in props
-  added), `@tanstack/react-query` 5.108.9, `lucide-react` 1.94.0,
-  `react-router` 8.5.5, `react-hook-form` 7.93.0, `react-day-picker`
-  10.0.3, `react-resizable-panels` 4.27.5, `tw-animate-css` 1.5.0, `vite`
-  8.4.4; development: `@playwright/test` 1.66.1, `eslint` 10.17.0,
-  `typescript-eslint` 8.76.0, `jsdom` 31.3.0 and `prettier` 3.10.3;
-  `markdownlint-cli2` 0.25.0 (#784).
+  added), `@tanstack/react-query` 5.108.9, `lucide-react` 1.96.0,
+  `react-router` 8.5.5, `react-hook-form` 7.94.0, `react-day-picker`
+  10.0.3, `react-resizable-panels` 4.28.1, `tw-animate-css` 1.5.0, `vite`
+  8.4.6; development: `@playwright/test` 1.66.1, `eslint` 10.17.0,
+  `typescript-eslint` 8.77.0, `@vitejs/plugin-react` 6.4.0, `globals`
+  17.15.1, `jsdom` 31.3.0, `prettier` 3.10.3 and `markdownlint-cli2` 0.25.0.
 
-- **Actions** (#775, #777): `codeql-action/upload-sarif` 4.39.7 and
-  `install-action` 2.91.3.
+- **Actions** (#775, #777, #797): `codeql-action/upload-sarif` 4.39.7,
+  `install-action` 2.91.7 and `sonarqube-scan-action` 9.0.0 (major; its
+  breaking change affects Windows runners only).
 
 ## [0.2.11] - 2026-12-05
 
