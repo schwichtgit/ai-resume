@@ -361,13 +361,22 @@ reinstalls them when they have drifted. Hooks include:
 
 - `pre-commit` -- blocks forbidden files (`.env`, keys, credentials) and
   known token patterns, blocks direct commits to `main`, and lints staged
-  files. eslint, prettier and markdownlint are skipped locally with a warning
-  because the runtime resolves node tools only from a root `node_modules`;
-  CI checks them.
+  files with the locked tools: node linters from `frontend/`, Python linters
+  from each service's `.venv`
 - `commit-msg` -- enforces Conventional Commits and rejects emoji, AI-isms
   and Co-Authored-By trailers
+- `post-checkout`, `post-merge`, `post-rewrite` -- compare the installed
+  tools with the lockfiles. A new worktree syncs by itself; after a pull or
+  branch switch that changes a lockfile they print the command
 
-Both are cpf-managed: upgrades replace them. Change behavior through
+Commits are refused while the tools are out of date. Sync them (needs `uv`,
+also for frontend-only work):
+
+```bash
+bash .cpf/runtime/pins.sh ensure
+```
+
+The hooks are cpf-managed: upgrades replace them. Change behavior through
 `.cpf/policy.json`, not by editing the hook files. Skip temporarily with
 `git commit --no-verify`.
 
@@ -377,14 +386,14 @@ Separate from git hooks, the cpf plugin registers hooks that enforce
 quality and safety during Claude Code sessions. They call the same checks
 runtime (`.cpf/runtime/`) as the git hooks and CI:
 
-| Hook                | Trigger         | Purpose                                                                   |
-| ------------------- | --------------- | ------------------------------------------------------------------------- |
-| `protect-files.sh`  | Pre Write/Edit  | Blocks edits to secrets, keys, and lock files                             |
-| `validate-bash.sh`  | Pre Bash        | Blocks destructive commands (`rm -rf /`, force push)                      |
-| `validate-pr.sh`    | Pre Bash        | Validates PR titles and descriptions                                      |
-| `post-edit.sh`      | Post Write/Edit | Auto-formats the edited file                                              |
-| `format-changed.sh` | Stop            | Auto-formats changed files before quality checks                          |
-| `verify-quality.sh` | Stop            | `task lint` (blocking) and `task test` (advisory), per `.cpf/policy.json` |
+| Hook                | Trigger         | Purpose                                                            |
+| ------------------- | --------------- | ------------------------------------------------------------------ |
+| `protect-files.sh`  | Pre Write/Edit  | Blocks edits to secrets, keys, and lock files                      |
+| `validate-bash.sh`  | Pre Bash        | Blocks destructive commands (`rm -rf /`, force push)               |
+| `validate-pr.sh`    | Pre Bash        | Validates PR titles and descriptions                               |
+| `post-edit.sh`      | Post Write/Edit | Auto-formats the edited file                                       |
+| `format-changed.sh` | Stop            | Auto-formats changed files before quality checks                   |
+| `verify-quality.sh` | Stop            | `task lint` and `task test`, both blocking, per `.cpf/policy.json` |
 
 `.claude/settings.json` additionally wires the project's own
 `format-changed.sh` on stop.

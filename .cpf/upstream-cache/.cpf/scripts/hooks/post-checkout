@@ -1,0 +1,38 @@
+#!/bin/bash
+# cpf-managed-hook
+# Git post-checkout hook: after git checkout, git switch, and git worktree
+# add. Args: <previous HEAD> <new HEAD> <1 branch checkout | 0 file>.
+#
+# Keeps the checkout's pinned toolchain in step with its pins. A new worktree
+# syncs (inline in a terminal, in the background inside Claude Code); a
+# branch switch, pull, or finished rebase that changes the pins reports the
+# command (and syncs with toolchain.sync_on_switch). Both only for commits
+# made in this repository; otherwise one line names the command. The rules
+# are in <shared git dir>/cpf-trigger.sh, which install-hooks.sh copied there
+# from .cpf/runtime/lib/: nothing of the checked-out branch runs before the
+# decision, not even its copy of that file.
+#
+# A hook another tool installed here first (git-lfs, ...) was kept by
+# install-hooks.sh as post-checkout.cpf-chained and runs first;
+# its exit status is this hook's. The cpf part never fails a git command.
+
+set -u
+unset CDPATH
+
+rc=0
+if [[ -x "$0.cpf-chained" ]]; then
+    "$0.cpf-chained" "$@" || rc=$?
+fi
+
+GIT=git
+[[ "${GIT_EXEC_PATH:-}" != /* || ! -x "$GIT_EXEC_PATH/git" ]] || GIT="$GIT_EXEC_PATH/git"
+COMMON="$(PATH=/usr/bin:/bin:/usr/sbin:/sbin "$GIT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || exit "$rc"
+if [[ ! -f "$COMMON/cpf-trigger.sh" ]]; then
+    echo "cpf: toolchain check skipped: this clone has no record of a trusted runtime. Run: bash .cpf/scripts/install-hooks.sh"
+    exit "$rc"
+fi
+# shellcheck source=../../runtime/lib/cpf-trigger.sh
+# shellcheck disable=SC1091
+source "$COMMON/cpf-trigger.sh"
+cpf_trigger_env && cpf_trigger_git_hook "$0" post-checkout "$@"
+exit "$rc"
