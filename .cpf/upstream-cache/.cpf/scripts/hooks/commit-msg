@@ -1,15 +1,83 @@
 #!/bin/bash
+# cpf-managed-hook
 set -euo pipefail
 
 # Git commit-msg hook. The rules live in the cpf checks runtime
 # (.cpf/runtime/commit-check.sh), shared with the Claude Code PR hook and
 # the CI commit-standards jobs.
 
-REPO_ROOT="$(git rev-parse --show-toplevel)"
-CHECK="$REPO_ROOT/.cpf/runtime/commit-check.sh"
+# A commit-msg hook another tool installed first was kept by
+# install-hooks.sh as commit-msg.cpf-chained: it runs first (it may edit
+# the message), and its failure fails the commit as it did before.
+if [[ -x "$0.cpf-chained" ]]; then
+    "$0.cpf-chained" "$@" || exit $?
+fi
+
+# The projects this hook serves, one directory per line: the one at the top of
+# the repository and those below it that install-hooks.sh recorded; run as
+# <project>/.cpf/scripts/hooks/<hook> (from a hook manager), that project.
+cpf_projects() {
+    local top common record sub own=""
+    top="$(git rev-parse --show-toplevel)"
+    case "$0" in
+        .cpf/scripts/hooks/*) own="$PWD" ;;
+        */.cpf/scripts/hooks/*) own="${0%/.cpf/scripts/hooks/*}" ;;
+    esac
+    # Only a project of this repository.
+    [[ -z "$own" ]] || own="$(cd -P "$own" && pwd -P)"
+    if [[ -n "$own" && "$own/" == "$(cd -P "$top" && pwd -P)"/* ]]; then
+        printf '%s\n' "$own"
+        return 0
+    fi
+    common="$(git rev-parse --path-format=absolute --git-common-dir)"
+    [[ ! -f "$top/.cpf/runtime/verify.sh" ]] || printf '%s\n' "$top"
+    for record in "$common"/cpf-runtime-trusted@*; do
+        [[ -f "$record" ]] || continue
+        sub="${record##*/cpf-runtime-trusted@}"
+        sub="${sub//%2F//}"
+        sub="${sub//%25/%}"
+        [[ ! -f "$top/$sub/.cpf/runtime/verify.sh" ]] || printf '%s\n' "$top/$sub"
+    done
+}
+PROJECTS="$(cpf_projects)"
+TOP="$(git rev-parse --show-toplevel)"
+
+# .git/hooks is shared by every worktree and branch, also by those on an older
+# cpf release, whose .cpf/runtime lacks what this hook needs, or that have
+# none. They get their own hook: prints its path when the branch has one,
+# known by its opening comment (scripts/hooks/ can be the project's). Never a
+# hook with the marker: it would look here again.
+cpf_older_hook() { # <hook>
+    local f head
+    for f in "$TOP/.cpf/scripts/hooks/$1" "$TOP/scripts/hooks/$1"; do
+        [[ -f "$f" && "${CPF_OLDER_HOOK:-}" != "$f" ]] || continue
+        head="$(sed -n '1,8p' "$f")"
+        ! grep -q '^# cpf-managed-hook' <<<"$head" || continue
+        grep -qE '^# (Git commit-msg hook|Checks staged files for forbidden files, secrets, and lint issues)' <<<"$head" || continue
+        printf '%s\n' "$f"
+        return 0
+    done
+    return 1
+}
+# The first project whose runtime has the secret rules (since alpha.15).
+RULES=""
+while IFS= read -r PROJECT; do
+    [[ -z "$PROJECT" || -n "$RULES" || ! -f "$PROJECT/.cpf/runtime/lib/cpf-secrets.sh" ]] \
+        || RULES="$PROJECT/.cpf/runtime/lib/cpf-secrets.sh"
+done <<<"$PROJECTS"
+if [[ -z "$RULES" ]] && OLDER="$(cpf_older_hook commit-msg)"; then
+    CPF_OLDER_HOOK="$OLDER" exec bash "$OLDER" "$@"
+fi
+
+CHECK="${PROJECTS%%$'\n'*}/.cpf/runtime/commit-check.sh"
 if [[ ! -f "$CHECK" ]]; then
-    echo "commit-msg: .cpf/runtime/commit-check.sh not found; checks skipped" \
-        "(run /cpf:specforge upgrade)" >&2
-    exit 0
+    # .git/hooks is shared by every worktree: a branch cut before the
+    # runtime was added gets this hook without the runtime. Fail rather
+    # than skip every rule.
+    BASE="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main)"
+    echo "commit-msg: .cpf/runtime/ is missing; this branch predates the cpf checks runtime." >&2
+    echo "  Rebase onto the default branch: git rebase $BASE" >&2
+    echo "  To commit without checks: git commit --no-verify" >&2
+    exit 1
 fi
 exec bash "$CHECK" --message-file "$1"

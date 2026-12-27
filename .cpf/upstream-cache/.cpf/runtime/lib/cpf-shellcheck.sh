@@ -8,20 +8,31 @@
 # ${CPF_TOOLS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/cpf-dev-tools}. All
 # arguments are passed through. `--print-path` prints the binary path
 # instead of running it. Exits 1 when the project pins no shellcheck
-# version (callers then fall back to an unpinned shellcheck, if any).
+# version (callers then fall back to an unpinned shellcheck, if any), or
+# when the version is not X.Y.Z.
 #
 # The project root is CPF_PROJECT_ROOT, else $CLAUDE_PROJECT_DIR, else the
-# git top level, else $PWD. To support a new version, add its checksums
-# (sha256 of each .tar.xz release asset) to sha256_for.
+# git top level, else $PWD. Checksums (sha256 of each .tar.xz release
+# asset) come from the table in sha256_for, then from the project's
+# .cpf/shellcheck-checksums, one `<version> <os>.<arch> <sha256>` per
+# line. A project pins a version cpf does not know by adding its
+# checksums there; a version with no checksum is never installed.
 set -euo pipefail
 
 PROJECT_ROOT="${CPF_PROJECT_ROOT:-${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}}"
 VERSION=""
 if [[ -f "$PROJECT_ROOT/.tool-versions" ]]; then
-    VERSION="$(awk '$1 == "shellcheck" { print $2 }' "$PROJECT_ROOT/.tool-versions")"
+    # The first version of the first line counts, as in asdf and mise.
+    VERSION="$(awk '$1 == "shellcheck" { sub(/\r$/, ""); print $2; exit }' "$PROJECT_ROOT/.tool-versions")"
 fi
 if [[ -z "$VERSION" ]]; then
     echo "cpf-shellcheck: .tool-versions pins no shellcheck version" >&2
+    exit 1
+fi
+# The version becomes part of a path and of a URL: digits and dots only, so
+# a checkout can never point this at a file of its own.
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "cpf-shellcheck: .tool-versions: the shellcheck version is not of the form X.Y.Z" >&2
     exit 1
 fi
 
@@ -31,11 +42,24 @@ sha256_for() {
         0.11.0/linux.aarch64) echo 12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588 ;;
         0.11.0/darwin.x86_64) echo 3c89db4edcab7cf1c27bff178882e0f6f27f7afdf54e859fa041fca10febe4c6 ;;
         0.11.0/darwin.aarch64) echo 56affdd8de5527894dca6dc3d7e0a99a873b0f004d7aabc30ae407d3f48b0a79 ;;
-        *) return 1 ;;
+        0.12.0/linux.x86_64) echo 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754 ;;
+        0.12.0/linux.aarch64) echo ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491 ;;
+        0.12.0/darwin.x86_64) echo 31b90f7479ff233e612e5a30b8120bd16194bc7453e9dfdbec40328ad791850a ;;
+        0.12.0/darwin.aarch64) echo 4ea9ce683eb2a3350fb87940161b0c2c15e5d98dff3f410860401c9c9664c11a ;;
+        *)
+            local file="$PROJECT_ROOT/.cpf/shellcheck-checksums" sum=""
+            if [[ -f "$file" ]]; then
+                sum="$(awk -v k="$1" '$1 "/" $2 == k && length($3) == 64 && $3 ~ /^[0-9a-f]+$/ { print $3; exit }' "$file")"
+            fi
+            [[ -n "$sum" ]] || return 1
+            echo "$sum"
+            ;;
     esac
 }
 
-CACHE_ROOT="${CPF_TOOLS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/cpf-dev-tools}"
+# A relative XDG_CACHE_HOME is invalid (and would name a checkout's files).
+[[ "${XDG_CACHE_HOME:-}" == /* ]] || XDG_CACHE_HOME="$HOME/.cache"
+CACHE_ROOT="${CPF_TOOLS_CACHE:-$XDG_CACHE_HOME/cpf-dev-tools}"
 BIN_DIR="$CACHE_ROOT/shellcheck-v$VERSION"
 BIN="$BIN_DIR/shellcheck"
 
@@ -69,7 +93,7 @@ install_shellcheck() {
     local expected
     if ! expected="$(sha256_for "$VERSION/$os.$arch")"; then
         echo "shellcheck.sh: no checksum for $VERSION ($os.$arch);" \
-            "add it to sha256_for" >&2
+            "add it to .cpf/shellcheck-checksums" >&2
         exit 1
     fi
 
@@ -95,6 +119,9 @@ install_shellcheck() {
     mv "$tmp/shellcheck-v${VERSION}/shellcheck" "$BIN.tmp.$$"
     chmod +x "$BIN.tmp.$$"
     mv "$BIN.tmp.$$" "$BIN"
+    # Here, too: the exec below skips the trap.
+    rm -rf "$tmp"
+    trap - EXIT
 }
 
 [[ -x "$BIN" ]] || install_shellcheck

@@ -6,6 +6,7 @@ set -euo pipefail
 
 OUTPUT_FORMAT="text"
 REGISTRY_PATH=""
+REGISTRY_MISSING=""
 PROJECT_DIR=""
 
 parse_args() {
@@ -23,17 +24,58 @@ parse_args() {
   if [[ "$OUTPUT_FORMAT" != "text" && "$OUTPUT_FORMAT" != "json" ]]; then
     echo "Invalid output format: $OUTPUT_FORMAT (must be text or json)" >&2; exit 1
   fi
-  [[ -z "$PROJECT_DIR" ]] && PROJECT_DIR="$(git rev-parse --show-toplevel 2>/dev/null || echo "$PWD")"
+  if [[ -z "$PROJECT_DIR" ]]; then
+    # The nearest directory with a .cpf/, up to the top of the repository, as
+    # everywhere (cpf_find_project in .cpf/runtime/lib/cpf-tools.sh).
+    local top
+    top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
+    PROJECT_DIR="$(pwd -P)"
+    while [[ -n "$top" && ! -d "$PROJECT_DIR/.cpf" && "$PROJECT_DIR" == "$top"/* ]]; do
+      PROJECT_DIR="${PROJECT_DIR%/*}"
+    done
+    [[ -d "$PROJECT_DIR/.cpf" ]] || PROJECT_DIR="${top:-$PWD}"
+  fi
   if [[ -z "$REGISTRY_PATH" ]]; then
     # INFRA-031: registry is no longer projected to the host; resolve
     # via cpf-resolve-asset.sh, which checks
     # .cpf/overrides/.specify/doctor-registry.json first and then
     # falls back to the bundled copy in the plugin install dir.
-    REGISTRY_PATH="$(resolve_registry_path "$PROJECT_DIR")" \
-      || { echo "ERROR: cannot locate doctor-registry.json (set CLAUDE_PLUGIN_ROOT or pass --registry <path>)" >&2; exit 1; }
+    # Without it the tools cannot be checked; the project still can.
+    REGISTRY_PATH="$(resolve_registry_path "$PROJECT_DIR")" || missing_registry
   elif [[ "$REGISTRY_PATH" != /* ]]; then
     REGISTRY_PATH="$PROJECT_DIR/$REGISTRY_PATH"
   fi
+}
+
+# The list of tools comes with the plugin. Say why it is not there, as
+# REGISTRY_MISSING.
+missing_registry() {
+  REGISTRY_PATH=""
+  if [[ -n "${CLAUDE_PLUGIN_ROOT:-}" ]]; then
+    REGISTRY_MISSING="no cpf plugin with a doctor-registry.json in CLAUDE_PLUGIN_ROOT ($CLAUDE_PLUGIN_ROOT)"
+  elif ! command -v claude >/dev/null 2>&1; then
+    REGISTRY_MISSING="the cpf plugin was not found: the claude command, which knows where it is, is not on PATH"
+  elif ! _cpf_installed_plugin_root "$PROJECT_DIR" >/dev/null; then
+    REGISTRY_MISSING="the cpf plugin is not enabled for this project (claude plugin list); enable it (/plugin in Claude Code)"
+  else
+    REGISTRY_MISSING="the cpf plugin enabled for this project has no doctor-registry.json; update or reinstall it"
+  fi
+  REGISTRY_MISSING+=", or pass --registry <doctor-registry.json>"
+}
+
+# installPath of the cpf plugin enabled for <project_dir>, from
+# `claude plugin list --json` (run in that directory). Fails when the CLI
+# is missing or no enabled cpf install is listed.
+_cpf_installed_plugin_root() {
+  local project_dir="$1" json
+  command -v claude >/dev/null 2>&1 || return 1
+  json="$(cd "$project_dir" && claude plugin list --json 2>/dev/null)" || return 1
+  jq -r --arg p "$project_dir" '
+    [.[]? | select((.id // "") | startswith("cpf@")) | select(.enabled == true)]
+    | (map(select(.projectPath == $p and .scope == "local"))
+       + map(select(.projectPath == $p and .scope == "project"))
+       + map(select(.scope == "user")))
+    | first | .installPath // empty' <<<"$json" 2>/dev/null | grep . || return 1
 }
 
 # Resolve the doctor-registry path via cpf-resolve-asset.sh.
@@ -45,7 +87,10 @@ resolve_registry_path() {
   local project_dir="$1"
   local plugin_root="${CLAUDE_PLUGIN_ROOT:-}"
   if [[ -z "$plugin_root" ]]; then
-    return 1
+    # Run bare from a terminal, there is no CLAUDE_PLUGIN_ROOT. Ask the
+    # Claude Code CLI which cpf install is enabled for this project:
+    # project and local scope for this directory first, then user scope.
+    plugin_root="$(_cpf_installed_plugin_root "$project_dir")" || return 1
   fi
   # CLAUDE_PLUGIN_ROOT is the install root; assets live in .claude-plugin/.
   if [[ -d "$plugin_root/.claude-plugin" ]]; then
@@ -60,7 +105,7 @@ resolve_registry_path() {
 
 detect_platform() { uname -s | tr '[:upper:]' '[:lower:]'; }
 
-_has_file() { find "$1" -maxdepth 2 "${@:2}" -print -quit 2>/dev/null | grep -q .; }
+_has_file() { [[ -n "$(find "$1" -maxdepth 2 "${@:2}" -print -quit 2>/dev/null)" ]]; }
 
 detect_project_types() {
   local dir="$1" types=""
@@ -75,6 +120,21 @@ detect_project_types() {
     ! -path "*/scripts/install-hooks.sh" -print -quit 2>/dev/null || true)"
   [[ -n "$sh_files" ]] && types="$types shell"
   echo "${types# }"
+}
+
+# Does pins.sh find a copy of <tool>? Sets TOOL_VERSION. Asked once, and only
+# when a tool is not on PATH.
+PINS_JSON=""
+pins_tool() {
+  local pins_sh="$PROJECT_DIR/.cpf/runtime/pins.sh"
+  case "$1" in prettier | markdownlint-cli2 | shellcheck | ruff | shfmt | black) ;; *) return 1 ;; esac
+  if [[ -z "$PINS_JSON" ]]; then
+    PINS_JSON=null
+    [[ ! -f "$pins_sh" ]] || PINS_JSON="$(CLAUDE_PROJECT_DIR="$PROJECT_DIR" bash "$pins_sh" report --json 2>/dev/null)" || PINS_JSON=null
+  fi
+  TOOL_VERSION="$(jq -r --arg t "$1" '.tools[]? | select(.tool == $t and .running != "none" and .running != "unknown" and .running != "")
+    | "\(.running) (\(.source))"' <<<"${PINS_JSON:-null}" 2>/dev/null | head -n 1)" || TOOL_VERSION=""
+  [[ -n "$TOOL_VERSION" ]]
 }
 
 # Sets globals: TOOL_STATUS, TOOL_VERSION, TOOL_INSTALL_HINT
@@ -109,6 +169,11 @@ check_tool() {
       command -v "$alias_cmd" >/dev/null 2>&1 && { found_cmd="$alias_cmd"; break; }
     done
   fi
+  # A linter the project installs itself (node_modules, uv, mise, cpf's own
+  # download) is not on PATH: pins.sh knows where the checks find it.
+  if [[ -z "$found_cmd" ]] && pins_tool "$name"; then
+    TOOL_STATUS="pass"; TOOL_INSTALL_HINT=""; return
+  fi
   local install_hint
   install_hint="$(echo "$tool_json" | jq -r --arg p "$platform" '.install[$p] // .install["generic"] // empty')"
   if [[ -n "$found_cmd" ]]; then
@@ -123,6 +188,39 @@ check_tool() {
       *)           TOOL_STATUS="info" ;;
     esac
   fi
+}
+
+# The project's own Claude Code Stop hook also runs `task lint`/`task test`
+# while cpf's verify-quality uses the task orchestrator: both run on every
+# stop, at the same time, and concurrent `npm ci` runs corrupt
+# node_modules. Prints the offending hook command and returns 0 when found.
+TASK_RUN_RE='(^|[;&|(`[:space:]])task[[:space:]]+(lint|test)([[:space:]]|$|[;&|)])'
+detect_duplicate_task_stop_hook() {
+  local project_dir="$1" f cmd script
+  [[ "$(jq -r '.hooks["verify-quality"].orchestrator // empty' "$project_dir/.cpf/policy.json" 2>/dev/null)" == "task" ]] \
+    || return 1
+  for f in "$project_dir/.claude/settings.json" "$project_dir/.claude/settings.local.json"; do
+    [[ -f "$f" ]] || continue
+    while IFS= read -r cmd; do
+      [[ -n "$cmd" ]] || continue
+      if grep -qE "$TASK_RUN_RE" <<<"$cmd"; then
+        printf '%s\n' "$cmd"
+        return 0
+      fi
+      # Scripts the command runs, resolved against the project.
+      while IFS= read -r script; do
+        # Quoted replacement: bash 5.2+ expands an unquoted & in it.
+        script=${script//\$\{CLAUDE_PROJECT_DIR\}/"$project_dir"}
+        script=${script//\$CLAUDE_PROJECT_DIR/"$project_dir"}
+        [[ "$script" == /* ]] || script="$project_dir/$script"
+        if [[ -f "$script" ]] && grep -qE "$TASK_RUN_RE" "$script"; then
+          printf '%s\n' "$cmd"
+          return 0
+        fi
+      done < <(tr -d "\"'" <<<"$cmd" | grep -oE '[^[:space:]]+\.(sh|bash)' || true)
+    done < <(jq -r '.hooks.Stop[]?.hooks[]?.command // empty' "$f" 2>/dev/null)
+  done
+  return 1
 }
 
 output_text() {
@@ -171,11 +269,15 @@ output_text() {
   if [[ -n "$policy_warn_msg" ]]; then
     echo ""
     echo "Checks"
-    echo "  $policy_warn_msg"
+    while IFS= read -r line; do
+      echo "  $line"
+    done <<<"$policy_warn_msg"
   fi
   echo ""
   echo "Summary: $passed passed, $warnings warning, $failures failure"
-  if [[ $failures -eq 0 ]]; then
+  if [[ $failures -eq 0 && -n "$REGISTRY_MISSING" ]]; then
+    echo "Status: UNKNOWN (tools not checked)"
+  elif [[ $failures -eq 0 ]]; then
     echo "Status: READY"
   else
     echo "Status: NOT READY (missing: $missing_required)"
@@ -189,7 +291,7 @@ output_json() {
   local ptypes_json="[]"
   [[ -n "$project_types_str" ]] && ptypes_json="$(echo "$project_types_str" | tr ' ' '\n' | jq -R . | jq -s .)"
   local ready_val="true"
-  [[ $failures -gt 0 ]] && ready_val="false"
+  [[ $failures -gt 0 || -n "$REGISTRY_MISSING" ]] && ready_val="false"
   jq -n --arg platform "$platform" --argjson ptypes "$ptypes_json" \
     --argjson tools "$results" --argjson passed "$passed" \
     --argjson warnings "$warnings" --argjson failures "$failures" \
@@ -211,11 +313,16 @@ main() {
   local platform project_types_str
   platform="$(detect_platform)"
   project_types_str="$(detect_project_types "$PROJECT_DIR")"
-  if [[ ! -f "$REGISTRY_PATH" ]]; then
+  local registry='{"tools": []}' tool_count
+  if [[ -n "$REGISTRY_MISSING" ]]; then
+    echo "WARN: tools not checked: $REGISTRY_MISSING" >&2
+  elif [[ ! -f "$REGISTRY_PATH" ]]; then
     echo "Registry not found: $REGISTRY_PATH" >&2; exit 1
+  else
+    registry="$(cat "$REGISTRY_PATH")"
+    [[ "$REGISTRY_PATH" != "$PROJECT_DIR/.cpf/overrides/"* ]] \
+      || echo "note: the tools and install hints come from this project's .cpf/overrides/.specify/doctor-registry.json, which hides cpf's own list; compare the two after an upgrade" >&2
   fi
-  local registry tool_count
-  registry="$(cat "$REGISTRY_PATH")"
   tool_count="$(echo "$registry" | jq '.tools | length')"
   local results="[]" passed=0 warnings=0 failures=0 missing_required=""
   local i=0
@@ -258,12 +365,61 @@ main() {
     policy_present="false"
     warnings=$((warnings + 1))
   fi
+  local dup_hook="" duplicate_task_hook="false"
+  if dup_hook="$(detect_duplicate_task_stop_hook "$PROJECT_DIR")"; then
+    duplicate_task_hook="true"
+    warnings=$((warnings + 1))
+    local dup_msg="WARN: a project Stop hook also runs task lint/test ($dup_hook)"
+    dup_msg+=$'\n'"  while .cpf/policy.json runs verify-quality with orchestrator task:"
+    dup_msg+=$'\n'"  both run on every stop, and concurrent npm ci runs corrupt node_modules."
+    dup_msg+=$'\n'"  Retire the project hook, or set hooks.verify-quality.orchestrator to none."
+    policy_warn_msg="${policy_warn_msg:+$policy_warn_msg$'\n'}$dup_msg"
+  fi
+  # Does git run cpf's hooks and the project's own? A hook manager writes its
+  # hooks anew on its next install.
+  local installer="$PROJECT_DIR/.cpf/scripts/install-hooks.sh" hooks_note="" hooks_active="true"
+  if [[ "$is_cpf_source_repo" == "false" && -f "$installer" ]] \
+    && grep -q -e '--check' "$installer" && git -C "$PROJECT_DIR" rev-parse --git-dir >/dev/null 2>&1; then
+    if ! hooks_note="$(cd "$PROJECT_DIR" && CLAUDE_PROJECT_DIR="$PROJECT_DIR" bash "$installer" --check 2>/dev/null)" \
+      && [[ -n "$hooks_note" ]]; then
+      hooks_active="false"
+      warnings=$((warnings + 1))
+      policy_warn_msg="${policy_warn_msg:+$policy_warn_msg$'\n'}WARN: ${hooks_note//$'\n'/$'\n'WARN: }"
+    fi
+  fi
+  # Files that upgrade left as they are because the project has edited them:
+  # "<sha256 of the version not taken>  <path>" lines. "review:<path>" is a
+  # change the user has said no to: nothing waits there.
+  local kept="" kept_json="[]" line
+  if [[ -f "$PROJECT_DIR/.cpf/kept-files.txt" ]]; then
+    kept="$(awk 'length($1) == 64 && NF > 1 && $2 !~ /^review:/ { sub(/^[^ ]+ +/, ""); sub(/\r$/, ""); print }' "$PROJECT_DIR/.cpf/kept-files.txt")"
+  fi
+  if [[ -n "$kept" ]]; then
+    kept_json="$(jq -R . <<<"$kept" | jq -s .)"
+    warnings=$((warnings + 1))
+    line="WARN: files with your own changes are still on an older cpf version;"
+    line+=$'\n'"  /cpf:specforge upgrade offers to merge the new one:"
+    policy_warn_msg="${policy_warn_msg:+$policy_warn_msg$'\n'}$line"$'\n'"    ${kept//$'\n'/$'\n'    }"
+  fi
+  # Pin compliance (.cpf/runtime/pins.sh): reported, never a doctor failure.
+  local pins_sh="$PROJECT_DIR/.cpf/runtime/pins.sh"
   if [[ "$OUTPUT_FORMAT" == "json" ]]; then
-    output_json "$platform" "$project_types_str" "$results" "$passed" "$warnings" "$failures" "$policy_present"
+    local pins_json="null"
+    if [[ -f "$pins_sh" ]]; then
+      pins_json="$(CLAUDE_PROJECT_DIR="$PROJECT_DIR" bash "$pins_sh" report --json 2>/dev/null || echo null)"
+    fi
+    output_json "$platform" "$project_types_str" "$results" "$passed" "$warnings" "$failures" "$policy_present" \
+      | jq --argjson p "${pins_json:-null}" --argjson d "$duplicate_task_hook" --argjson h "$hooks_active" --argjson k "$kept_json" \
+        --arg r "$REGISTRY_MISSING" \
+        '. + {pins: $p} | .checks.tools_not_checked = (if $r == "" then null else $r end) | .checks.duplicate_task_stop_hook = $d | .checks.git_hooks_active = $h | .checks.kept_files = $k'
   else
     output_text "$platform" "$project_types_str" "$results" "$passed" "$warnings" "$failures" "$missing_required" "$policy_warn_msg"
+    if [[ -f "$pins_sh" ]]; then
+      echo ""
+      CLAUDE_PROJECT_DIR="$PROJECT_DIR" bash "$pins_sh" report 2>/dev/null || true
+    fi
   fi
-  [[ $failures -gt 0 ]] && exit 1
+  [[ $failures -gt 0 || -n "$REGISTRY_MISSING" ]] && exit 1
   exit 0
 }
 

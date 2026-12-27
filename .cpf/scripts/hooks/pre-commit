@@ -1,16 +1,76 @@
 #!/bin/bash
+# cpf-managed-hook
 set -euo pipefail
 
 # Git pre-commit hook.
 # Checks staged files for forbidden files, secrets, and lint issues.
 
-STAGED_FILES=$(git diff --cached --name-only --diff-filter=ACM)
+# A pre-commit hook another tool installed first was kept by
+# install-hooks.sh as pre-commit.cpf-chained: it runs first, and its
+# failure fails the commit as it did before.
+if [[ -x "$0.cpf-chained" ]]; then
+    "$0.cpf-chained" "$@" || exit $?
+fi
 
-if [[ -z "$STAGED_FILES" ]]; then
-    exit 0
+# The projects this hook serves, one directory per line: the one at the top of
+# the repository and those below it that install-hooks.sh recorded; run as
+# <project>/.cpf/scripts/hooks/<hook> (from a hook manager), that project.
+cpf_projects() {
+    local top common record sub own=""
+    top="$(git rev-parse --show-toplevel)"
+    case "$0" in
+        .cpf/scripts/hooks/*) own="$PWD" ;;
+        */.cpf/scripts/hooks/*) own="${0%/.cpf/scripts/hooks/*}" ;;
+    esac
+    # Only a project of this repository.
+    [[ -z "$own" ]] || own="$(cd -P "$own" && pwd -P)"
+    if [[ -n "$own" && "$own/" == "$(cd -P "$top" && pwd -P)"/* ]]; then
+        printf '%s\n' "$own"
+        return 0
+    fi
+    common="$(git rev-parse --path-format=absolute --git-common-dir)"
+    [[ ! -f "$top/.cpf/runtime/verify.sh" ]] || printf '%s\n' "$top"
+    for record in "$common"/cpf-runtime-trusted@*; do
+        [[ -f "$record" ]] || continue
+        sub="${record##*/cpf-runtime-trusted@}"
+        sub="${sub//%2F//}"
+        sub="${sub//%25/%}"
+        [[ ! -f "$top/$sub/.cpf/runtime/verify.sh" ]] || printf '%s\n' "$top/$sub"
+    done
+}
+PROJECTS="$(cpf_projects)"
+TOP="$(git rev-parse --show-toplevel)"
+
+# .git/hooks is shared by every worktree and branch, also by those on an older
+# cpf release, whose .cpf/runtime lacks what this hook needs, or that have
+# none. They get their own hook: prints its path when the branch has one,
+# known by its opening comment (scripts/hooks/ can be the project's). Never a
+# hook with the marker: it would look here again.
+cpf_older_hook() { # <hook>
+    local f head
+    for f in "$TOP/.cpf/scripts/hooks/$1" "$TOP/scripts/hooks/$1"; do
+        [[ -f "$f" && "${CPF_OLDER_HOOK:-}" != "$f" ]] || continue
+        head="$(sed -n '1,8p' "$f")"
+        ! grep -q '^# cpf-managed-hook' <<<"$head" || continue
+        grep -qE '^# (Git commit-msg hook|Checks staged files for forbidden files, secrets, and lint issues)' <<<"$head" || continue
+        printf '%s\n' "$f"
+        return 0
+    done
+    return 1
+}
+# The first project whose runtime has the secret rules (since alpha.15).
+RULES=""
+while IFS= read -r PROJECT; do
+    [[ -z "$PROJECT" || -n "$RULES" || ! -f "$PROJECT/.cpf/runtime/lib/cpf-secrets.sh" ]] \
+        || RULES="$PROJECT/.cpf/runtime/lib/cpf-secrets.sh"
+done <<<"$PROJECTS"
+if [[ -z "$RULES" ]] && OLDER="$(cpf_older_hook pre-commit)"; then
+    CPF_OLDER_HOOK="$OLDER" exec bash "$OLDER" "$@"
 fi
 
 # --- Block commits to protected branches ---
+# First, before the staged files: a commit that only deletes or renames
+# files is a commit too.
 CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
 if [[ "$CURRENT_BRANCH" == "main" || "$CURRENT_BRANCH" == "master" ]]; then
     if [[ "${CPF_ALLOW_MAIN_COMMIT:-0}" != "1" ]]; then
@@ -26,111 +86,155 @@ fi
 
 ERRORS=0
 
+# --- List the staged files ---
+# Added, copied, modified, or of a changed type. --no-renames: a renamed
+# file counts as added, so its new name and content are scanned. -z: names
+# come as they are (spaces, glob characters, newlines, non-ASCII), without
+# git's quoting. Each record is ":<modes and object ids> <status>", then
+# the name.
+STAGED_LIST="$(mktemp "${TMPDIR:-/tmp}/cpf-staged.XXXXXX")"
+trap 'rm -f "${STAGED_LIST:?}"' EXIT
+if ! git diff --cached --raw -z --no-abbrev --no-renames --no-ext-diff \
+    --diff-filter=ACMT >"$STAGED_LIST"; then
+    echo "ERROR: git cannot list the staged files; nothing was checked." >&2
+    exit 1
+fi
+if [[ ! -s "$STAGED_LIST" ]]; then
+    exit 0
+fi
+
+# The name and content rules are in the cpf checks runtime, shared with the
+# Claude Code protect-files hook. Without the runtime the commit fails
+# below, with the reason.
+if [[ -n "$RULES" ]]; then
+    # shellcheck source=../../runtime/lib/cpf-secrets.sh
+    # shellcheck disable=SC1091
+    source "$RULES"
+elif [[ -n "$PROJECTS" ]]; then
+    # The hook is shared by every worktree; this branch has an older runtime.
+    BASE="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main)"
+    echo "Pre-commit: .cpf/runtime/lib/cpf-secrets.sh is missing; staged files cannot be scanned for secrets." >&2
+    echo "  This branch has an older cpf checks runtime. Rebase onto the default branch: git rebase $BASE" >&2
+    echo "  or upgrade it: /cpf:specforge upgrade" >&2
+    echo "  To commit without checks: git commit --no-verify" >&2
+    exit 1
+else
+    cpf_secret_forbidden_name() { return 1; }
+    cpf_secret_scan() { cat >/dev/null; return 1; }
+fi
+
 # --- Check for forbidden files ---
 check_forbidden_files() {
-    local file="$1"
-    local basename
-    basename=$(basename "$file")
-
-    case "$basename" in
-        # Committed templates, not secrets. Must precede the .env.* block.
-        .env.sample|.env.example|.env.template|.env.dist) ;;
-        .env|.env.*) return 1 ;;
-        id_rsa*|id_ed25519*|id_ecdsa*|authorized_keys|known_hosts) return 1 ;;
-        *.pem|*.key|*.crt|*.p12|*.pfx|*.keystore) return 1 ;;
-        credentials.json|service-account*.json|aws-credentials) return 1 ;;
-    esac
-
-    if echo "$file" | grep -qE '/(\.ssh|\.gnupg|\.aws|\.gcloud)/'; then
-        return 1
-    fi
-
-    return 0
+    ! cpf_secret_forbidden_name "$1" >/dev/null
 }
 
 # --- Check for secrets in staged content ---
-check_for_secrets() {
-    local file="$1"
-    local content
-    content=$(git show ":$file" 2>/dev/null || echo "")
-
-    if [[ -z "$content" ]]; then
+# scan_objects <first> <last>: scan the staged contents OBJECTS[first..last]
+# (object ids; NAMES holds the names to show) as one stream, which goes
+# straight from git to the scan. One pipeline for all files: with one per
+# file, 1000 small files took 20 seconds. Only when something is found, or
+# the scan fails, the list is halved until the file is known.
+scan_objects() {
+    local first="$1" last="$2" kind middle rc=0
+    kind="$(
+        set +e +o pipefail
+        printf '%s\n' "${OBJECTS[@]:first:last - first + 1}" | git cat-file --batch | cpf_secret_scan
+        rcs=("${PIPESTATUS[@]}")
+        [[ "${rcs[1]}" -eq 0 ]] || exit 3
+        exit "${rcs[2]}"
+    )" || rc=$?
+    [[ "$rc" -ne 1 ]] || return 0
+    if [[ "$first" -lt "$last" ]]; then
+        middle=$(((first + last) / 2))
+        scan_objects "$first" "$middle"
+        scan_objects "$((middle + 1))" "$last"
         return 0
     fi
-
-    # AWS keys
-    if echo "$content" | grep -qE 'AKIA[0-9A-Z]{16}'; then
-        echo "  SECRET: AWS key pattern in $file" >&2
-        return 1
-    fi
-
-    # OpenAI keys
-    if echo "$content" | grep -qE 'sk-[a-zA-Z0-9]{48}'; then
-        echo "  SECRET: OpenAI key pattern in $file" >&2
-        return 1
-    fi
-
-    # GitHub tokens
-    if echo "$content" | grep -qE '(ghp_|gho_)[a-zA-Z0-9]{36}'; then
-        echo "  SECRET: GitHub token pattern in $file" >&2
-        return 1
-    fi
-
-    # GitLab tokens
-    if echo "$content" | grep -qE 'glpat-[a-zA-Z0-9_-]{20}'; then
-        echo "  SECRET: GitLab token pattern in $file" >&2
-        return 1
-    fi
-
-    # Slack tokens
-    if echo "$content" | grep -qE 'xoxb-[0-9]{10,}'; then
-        echo "  SECRET: Slack token pattern in $file" >&2
-        return 1
-    fi
-
-    # Generic password/secret/token assignments
-    if echo "$content" | grep -qiE '(password|secret|api_key|token)\s*[=:]\s*["\x27][^\s"'\'']{8,}'; then
-        echo "  SECRET: Possible credential assignment in $file" >&2
-        return 1
-    fi
-
-    return 0
+    case "$rc" in
+        0)
+            echo "  SECRET: $kind in ${NAMES[first]}" >&2
+            [[ "$kind" != *assignment* ]] || ASSIGNED=1
+            ;;
+        3) echo "BLOCKED: cannot read the staged content of ${NAMES[first]}" >&2 ;;
+        *) echo "  SECRET: ${NAMES[first]} could not be scanned (exit $rc)" >&2 ;;
+    esac
+    ERRORS=$((ERRORS + 1))
 }
 
 # --- Main ---
 echo "Pre-commit: checking staged files..."
+OBJECTS=()
+NAMES=()
+ASSIGNED=0
 
-for file in $STAGED_FILES; do
+while IFS= read -r -d '' record && IFS= read -r -d '' file; do
+    # A file name may hold control characters: one line per message.
+    shown="${file//[[:cntrl:]]/?}"
+
     # Check forbidden files
     if ! check_forbidden_files "$file"; then
-        echo "BLOCKED: Forbidden file: $file" >&2
+        echo "BLOCKED: Forbidden file: $shown" >&2
         ERRORS=$((ERRORS + 1))
         continue
     fi
 
-    # Check for secrets
-    if ! check_for_secrets "$file"; then
-        ERRORS=$((ERRORS + 1))
+    # The staged content is read by object id. A submodule (mode 160000)
+    # has none.
+    record="${record#* }"
+    if [[ "${record%% *}" == 160000 ]]; then
         continue
     fi
-done
+    record="${record#* * }"
+    OBJECTS+=("${record%% *}")
+    NAMES+=("$shown")
+done <"$STAGED_LIST"
+
+if [[ "${#OBJECTS[@]}" -gt 0 ]]; then
+    # git cat-file --batch reports a missing object in its output, not in
+    # its exit code.
+    if ! CHECKED="$(printf '%s\n' "${OBJECTS[@]}" | git cat-file --batch-check='%(objecttype)' | sort -u)" \
+        || [[ "$CHECKED" != blob ]]; then
+        for ((i = 0; i < ${#OBJECTS[@]}; i++)); do
+            if ! git cat-file blob "${OBJECTS[i]}" >/dev/null; then
+                echo "BLOCKED: cannot read the staged content of ${NAMES[i]}" >&2
+                ERRORS=$((ERRORS + 1))
+            fi
+        done
+    fi
+    scan_objects 0 "$((${#OBJECTS[@]} - 1))"
+fi
+
+BLOCKED="$ERRORS"
 
 # Lint: the cpf checks runtime (the same checks the Stop hook and CI run),
 # on staged content.
-REPO_ROOT="$(git rev-parse --show-toplevel)"
-RUNTIME="$REPO_ROOT/.cpf/runtime/verify.sh"
-if [[ -f "$RUNTIME" ]]; then
-    if ! CLAUDE_PROJECT_DIR="$REPO_ROOT" bash "$RUNTIME" --boundary git --staged; then
+while IFS= read -r PROJECT; do
+    [[ -n "$PROJECT" ]] || continue
+    if ! CLAUDE_PROJECT_DIR="$PROJECT" bash "$PROJECT/.cpf/runtime/verify.sh" --boundary git --staged </dev/null; then
         ERRORS=$((ERRORS + 1))
     fi
-else
-    echo "Pre-commit: .cpf/runtime/verify.sh not found; lint skipped" \
-        "(run /cpf:specforge upgrade)" >&2
+done <<<"$PROJECTS"
+if [[ -z "$PROJECTS" ]]; then
+    # .git/hooks is shared by every worktree: a branch cut before the
+    # runtime was added gets this hook without the runtime.
+    BASE="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main)"
+    echo "Pre-commit: .cpf/runtime/ is missing; this branch predates the cpf checks runtime." >&2
+    echo "  Rebase onto the default branch: git rebase $BASE" >&2
+    echo "  To commit without checks: git commit --no-verify" >&2
+    ERRORS=$((ERRORS + 1))
 fi
 
 if [[ "$ERRORS" -gt 0 ]]; then
     echo "" >&2
-    echo "Pre-commit failed: $ERRORS issue(s) found." >&2
+    if [[ "$ASSIGNED" -eq 1 ]]; then
+        echo "A made-up value passes when it says so (it contains example, dummy or placeholder). A real one belongs outside the repository." >&2
+    fi
+    if [[ "$BLOCKED" -gt 0 ]]; then
+        echo "Pre-commit failed: $BLOCKED finding(s) marked SECRET or BLOCKED above, which the summary of the linters does not count." >&2
+        [[ "$ERRORS" -eq "$BLOCKED" ]] || echo "The linters failed too." >&2
+    else
+        echo "Pre-commit failed: see above." >&2
+    fi
     exit 1
 fi
 

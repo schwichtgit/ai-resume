@@ -4,7 +4,9 @@ name: CI Base
 # .cpf/runtime/ (projected by /cpf:specforge), the same code the Claude
 # Code hooks and git hooks run, so a change that passes locally passes
 # here. Scope comes from .cpf/policy.json; tool versions from the
-# project's package-lock.json and .tool-versions.
+# project's pins (lockfiles, .tool-versions, a mise config). The project
+# chooses its pins; pins.sh reports what is unpinned and, with
+# "pins": {"severity": "error"} in the policy, fails the job.
 #
 # Project-specific jobs belong in the host ci.yml that calls this
 # workflow, not in this file (upgrade manages it).
@@ -23,46 +25,264 @@ jobs:
   # Static checks: prettier, markdownlint, shellcheck (policy-scoped)
   # ---------------------------------------------------------------------------
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The project's node version file (node root first), else the node of
+      # the GitLab base's image.
+      - name: Choose the node version
+        id: node
+        run: |
+          root="$(jq -r '.node.root // "."' .cpf/policy.json 2>/dev/null || echo .)"
+          for f in "$root/.nvmrc" "$root/.node-version" .nvmrc .node-version; do
+            if [ -s "$f" ]; then
+              echo "file=${f#./}" >>"$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          if grep -qsE '^(nodejs|node)[[:space:]]' .tool-versions; then
+            echo "file=.tool-versions" >>"$GITHUB_OUTPUT"
+          else
+            echo "version=22.24.0" >>"$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '22'
-      - name: Install pinned node linters (package-lock.json)
-        if: hashFiles('package-lock.json') != ''
-        run: npm ci
-      - name: Install node linters (no lockfile; unpinned)
-        if: hashFiles('package-lock.json') == ''
-        run: npm install --no-save --no-package-lock prettier@3 markdownlint-cli2
+          node-version: ${{ steps.node.outputs.version }}
+          node-version-file: ${{ steps.node.outputs.file }}
+          # Not for the time it saves: with "packageManager": "npm@..." the
+          # action turns its cache on and fails without a root lockfile.
+          package-manager-cache: false
+      # mise is optional: this step runs only when the project has a mise
+      # config (the list in .cpf/runtime/lib/cpf-mise.sh). It installs the
+      # tools the config pins, trusts the config for the job, and puts the
+      # tools first on PATH, ahead of setup-node's node. No ${{ }} around
+      # the condition: in a block scalar that would always be true.
+      - name: Install the tools pinned with mise
+        if: |
+          hashFiles(
+            '.mise.toml', 'mise.toml',
+            'mise/config.toml', 'mise/conf.d/*/mise.toml', 'mise/conf.d/*.toml',
+            '.mise/config.toml', '.mise/conf.d/*/mise.toml', '.mise/conf.d/*.toml',
+            '.config/mise.toml', '.config/mise/mise.toml', '.config/mise/config.toml',
+            '.config/mise/conf.d/*/mise.toml', '.config/mise/conf.d/*.toml',
+            '!**/conf.d/.*', '!**/conf.d/.*/**', '!**/conf.d/*.local.toml'
+          ) != ''
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.11
+          # Of the linux-x64 binary, which is what this runner uses.
+          sha256: 5096d3136955bbb50a224aae8eb98672f2063600883ecde30a6e707215745b11
+      # Node linters come from the project's lockfile, installed with its
+      # own package manager: npm, pnpm, yarn, or bun, at the version
+      # package.json declares ("packageManager"), without lifecycle scripts.
+      # The lockfile is in the node root ("node": {"root"} in
+      # .cpf/policy.json, default the project root) or, for a workspace, in
+      # the project root. The unpinned fallback is for projects without any
+      # lockfile. Every CI template has this same script.
+      - name: Install node linters
+        run: |
+          root="$(jq -r '.node.root // "."' .cpf/policy.json 2>/dev/null || echo .)"
+          mise=""
+          if command -v mise >/dev/null 2>&1; then
+            mise="$(CPF_PROJECT_ROOT=. bash -c '. .cpf/runtime/lib/cpf-mise.sh && cpf_mise_configs' 2>/dev/null || true)"
+          fi
+          if [ -n "$mise" ]; then
+            # The node that mise pins, ahead of any other on PATH.
+            mise_env="$(mise env -s bash)"
+            eval "$mise_env"
+          fi
+          dir="$root"
+          lock=""
+          for d in "$root" .; do
+            for f in package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock bun.lock bun.lockb; do
+              if [ -z "$lock" ] && [ -f "$d/$f" ]; then
+                dir="$d"
+                lock="$f"
+              fi
+            done
+          done
+          # pm: the command; pkg: its npm package; major: when the project
+          # declares no version.
+          pm=""
+          case "$lock" in
+            package-lock.json | npm-shrinkwrap.json)
+              npm ci --ignore-scripts --prefix "$dir"
+              ;;
+            pnpm-lock.yaml)
+              pm=pnpm pkg=pnpm major=10
+              # Lockfile 5.x was written by pnpm 7 or older, 6.x by pnpm 8.
+              case "$(sed -n "s/^lockfileVersion: *//p" "$dir/$lock" | tr -d "'")" in
+                5.*) major=7 ;;
+                6.*) major=8 ;;
+              esac
+              set -- install --frozen-lockfile --ignore-scripts
+              ;;
+            yarn.lock)
+              if grep -q '^__metadata:' "$dir/$lock"; then
+                # Yarn 2 or later. The runtime needs node_modules, not PnP.
+                pm=yarn pkg=@yarnpkg/cli-dist major=4
+                export YARN_NODE_LINKER=node-modules YARN_ENABLE_SCRIPTS=false
+                set -- install --immutable
+              else
+                pm=yarn pkg=yarn major=1
+                set -- install --frozen-lockfile --ignore-scripts
+              fi
+              ;;
+            bun.lock | bun.lockb)
+              pm=bun pkg=bun major=1
+              set -- install --frozen-lockfile --ignore-scripts
+              ;;
+          esac
+          if [ -n "$pm" ]; then
+            # The version package.json declares, else the one on PATH (from mise,
+            # for example), else the newest that reads the lockfile.
+            want="$(jq -r --arg pm "$pm" '
+              [(.packageManager // "" | strings | select(startswith($pm + "@"))
+                  | split("@")[1] | split("+")[0]),
+                (.devEngines.packageManager // empty | if type == "array" then .[] else . end
+                  | select(.name == $pm) | .version // empty)][0] // empty
+            ' "$dir/package.json" 2>/dev/null || true)"
+            have="$(cd "$dir" && "$pm" --version 2>/dev/null || true)"
+            case "$pkg:$have" in
+              @yarnpkg/cli-dist:1.*) have="" ;; # yarn 1 cannot read this lockfile
+            esac
+            # Yarn rewrites the lockfile format between minor versions: no guess.
+            if [ "$pkg:$want$have" = @yarnpkg/cli-dist: ] && ! grep -qs '^yarnPath:' "$dir/.yarnrc.yml"; then
+              echo "$dir/package.json must name the yarn version (packageManager: yarn@X.Y.Z)" >&2
+              exit 1
+            fi
+            bin="$pm"
+            if [ -n "$want" ] || [ -z "$have" ]; then
+              if [ -z "$want" ]; then
+                echo "$dir/package.json declares no packageManager: using $pm $major (unpinned)"
+                want="$major"
+              fi
+              # Installed outside the project: npm refuses to run in one whose
+              # devEngines names another package manager.
+              # Its .npmrc may switch install scripts off, but bun needs its own.
+              tools="$(mktemp -d)"
+              cp "$dir/.npmrc" "$tools/" 2>/dev/null || true
+              (cd "$tools" && npm install --ignore-scripts=false --no-audit --no-fund --prefix "$tools" "$pkg@$want")
+              bin="$tools/node_modules/.bin/$pm"
+            fi
+            (cd "$dir" && "$bin" "$@")
+          fi
+          if [ -z "$lock" ]; then
+            set --
+            for t in prettier@3 markdownlint-cli2; do # cpf: unpinned fallback
+              if [ -z "$mise" ] || ! mise which "${t%@*}" >/dev/null 2>&1; then
+                set -- "$@" "$t"
+              fi
+            done
+            if [ $# -gt 0 ]; then
+              echo "No lockfile in $root: installing unpinned node linters (commit a lockfile to pin them)"
+              # npm stops in a project whose devEngines names another manager.
+              force=""
+              if jq -e .devEngines.packageManager "$root/package.json" >/dev/null 2>&1; then
+                force=--force
+              fi
+              npm install $force --ignore-scripts --no-save --no-package-lock --prefix "$root" "$@" # cpf: unpinned fallback
+            fi
+          fi
+      # Python tools (ruff, black, mypy) come from the project's uv
+      # environments. Only with a uv.lock: uv from the mise config when it
+      # has one, else from the action, at the version the project requires
+      # ([tool.uv] required-version) or a pinned one.
+      - name: Look for uv projects
+        id: uv
+        run: |
+          if [ -n "$(git -c core.quotePath=false ls-files uv.lock '*/uv.lock')" ]; then
+            echo "sync=true" >>"$GITHUB_OUTPUT"
+            if ! mise which uv >/dev/null 2>&1; then
+              echo "install=true" >>"$GITHUB_OUTPUT"
+            fi
+          fi
+          required="$(cat uv.toml 2>/dev/null; awk '/^\[/ { on = ($0 ~ /^\[tool\.uv\]/); next } on' pyproject.toml 2>/dev/null || true)"
+          if ! grep -qE '^[[:space:]]*required-version' <<<"$required"; then
+            echo "version=0.14.0" >>"$GITHUB_OUTPUT"
+          fi
+      - name: Install uv
+        if: steps.uv.outputs.install == 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ steps.uv.outputs.version }}
+      - name: Install the project's uv environments
+        if: steps.uv.outputs.sync == 'true'
+        run: |
+          git -c core.quotePath=false ls-files uv.lock '*/uv.lock' | while IFS= read -r f; do
+            dir="$(dirname "$f")"
+            # The extras and groups that hold a tool cpf runs, chosen by the
+            # runtime as for a local sync (pins.sh ensure).
+            flags="$(bash -c '. .cpf/runtime/lib/cpf-toolchain.sh && cpf_toolchain_uv_flags "$1"' _ "$dir" 2>/dev/null || true)"
+            # shellcheck disable=SC2086  # one word per flag
+            uv sync --frozen $flags --project "$dir" </dev/null
+          done
       - name: cpf checks (ci boundary)
-        run: bash .cpf/runtime/verify.sh --boundary ci
+        run: |
+          bash .cpf/runtime/verify.sh --boundary ci \
+            --report cpf-verify-report.json
+      - name: Pin compliance
+        run: bash .cpf/runtime/pins.sh check
+      # Per-gate table (verdict, time, files, tool source) on the run page.
+      # Same job, same file: no cross-job artifact, so no ordering race.
+      - name: cpf checks summary
+        if: always()
+        run: |
+          bash .cpf/runtime/report.sh github cpf-verify-report.json \
+            >>"$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
-  # Commit standards (PR only): every commit and the PR title, which
-  # becomes the squash-merge subject
+  # Commit standards: every commit that is not on the default branch, and
+  # the title of a pull request, which becomes the squash-merge subject
   # ---------------------------------------------------------------------------
   commit-standards:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Validate commits and PR title
         env:
+          EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           TITLE: ${{ github.event.pull_request.title }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
-          if [[ -z "$BASE" || -z "$HEAD" ]]; then
-            echo "Not a pull request context -- skipping commit validation."
-            exit 0
-          fi
-          # Run both checks so every problem is reported, then fail.
+          case "$EVENT" in
+            pull_request*) ;;
+            merge_group)
+              BASE="$QUEUE_BASE"
+              HEAD="$QUEUE_HEAD"
+              ;;
+            *)
+              if [[ "$EVENT" == schedule || "$REF" == "refs/heads/$DEFAULT_BRANCH" ]]; then
+                echo "On the default branch: no commits to compare."
+                exit 0
+              fi
+              # A manual run, or a push to another branch. Its result
+              # also counts for a pull request from that branch, so it
+              # checks the commits a pull request would bring.
+              echo "No pull request: checking the commits that are not on $DEFAULT_BRANCH."
+              echo "The title of a pull request is checked only in the pull request's own run."
+              BASE="origin/$DEFAULT_BRANCH"
+              HEAD=HEAD
+              ;;
+          esac
+          # Run every check so every problem is reported, then fail.
           rc=0
           bash .cpf/runtime/commit-check.sh --range "$BASE..$HEAD" || rc=1
-          bash .cpf/runtime/commit-check.sh --title "$TITLE" --pr "$PR_NUMBER" || rc=1
+          if [[ "$EVENT" == pull_request* ]]; then
+            # Dependabot titles cannot be templated; their length only warns.
+            len=error
+            [[ "$AUTHOR" == "dependabot[bot]" ]] && len=warn
+            bash .cpf/runtime/commit-check.sh --title "$TITLE" --pr "$PR_NUMBER" --title-length "$len" || rc=1
+          fi
           exit "$rc"
 
   # ---------------------------------------------------------------------------
@@ -77,15 +297,23 @@ jobs:
   summary:
     if: always()
     needs: [checks, commit-standards]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
+      # Only success passes. This job runs under always(), so accepting
+      # `cancelled` or `skipped` would turn the required summary green for
+      # a check that never ran. No job above has a condition of its own
+      # (commit-standards decides inside its step), so none is ever
+      # skipped legitimately.
       - name: Check results
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          COMMITS: ${{ needs.commit-standards.result }}
         run: |
-          echo "Checks:  ${{ needs.checks.result }}"
-          echo "Commits: ${{ needs.commit-standards.result }}"
-          for result in "${{ needs.checks.result }}" "${{ needs.commit-standards.result }}"; do
-            if [[ "$result" == "failure" ]]; then
-              echo "One or more checks failed."
+          echo "Checks:  $CHECKS"
+          echo "Commits: $COMMITS"
+          for result in "$CHECKS" "$COMMITS"; do
+            if [[ "$result" != success ]]; then
+              echo "One or more checks did not pass (${result:-no result})."
               exit 1
             fi
           done
