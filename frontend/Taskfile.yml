@@ -3,15 +3,18 @@ version: '3'
 tasks:
   setup:
     desc: Install frontend npm dependencies
+    # Several tasks depend on this one in parallel. `run: once` makes them all
+    # wait for a single install; by default each caller checks for itself, and
+    # either starts another `npm ci` or carries on while one is still running.
+    run: once
     cmds:
       - npm ci
-    sources:
-      - package.json
-      - package-lock.json
-    generates:
-      - node_modules/.package-lock.json
+    # No `sources:`: go-task records their checksum before the command runs,
+    # so an interrupted install would count as done. npm writes this file last,
+    # whoever ran it (cpf's `pins.sh ensure` included).
     status:
-      - test -d node_modules
+      - test node_modules/.package-lock.json -nt package-lock.json
+      - test node_modules/.package-lock.json -nt package.json
 
   lint:
     desc: Run ESLint
