@@ -20,7 +20,7 @@ test = [
 ]
 lint = [
     "ruff>=0.17.6",
-    "mypy>=2.4.1",
+    "mypy>=2.5.0",
 ]
 
 [dependency-groups]
